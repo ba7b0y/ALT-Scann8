@@ -30,7 +30,9 @@ More info in README.md file
 #include <string.h>
 #include <stdlib.h>
 
-const int PHOTODETECT = A0; // Analog pin 0 perf
+const int PHOTODETECT = A3; // Analog pin 3 perf. Changed from A0 because sensor hardware changed from UV-LED/Photosensor to a digital FX-551 sensor.
+// FX-551 NPN, Light-ON: open collector conducts when light passes the hole.
+const bool FX551_HOLE_IS_LOW = true;
 int MaxPT = 0;
 int MinPT = 200;
 // These two vars are to keep max/min pt values for the recent past
@@ -140,7 +142,7 @@ enum ScanState{
 ScanState=Sts_Idle;
 
 // ----- Scanner specific variables: Might need to be adjusted for each specific scanner ------
-int UVLedBrightness = 255;                  // Brightness UV led, may need to be changed depending on LED type
+int UVLedBrightness = 255;                  // Kept for UI I2C compatibility; UV LED hardware removed (FX-551)
 int ScanSpeed = 10;                         // 10 - Nominal scan speed as displayed in the UI
 unsigned long BaseScanSpeedDelay = 10;      // 25 - Base delay to calculate scan speed on which other are based
 unsigned long StepScanSpeedDelay = 100;     // 250: Increment delays to reduce scan speed
@@ -166,7 +168,6 @@ int DecreaseSpeedFrameSteps = MinFrameSteps - DecreaseSpeedFrameStepsBefore;    
 
 boolean ReelsUnlocked = false;
 boolean FrameDetected = false;  // Used for frame detection, in play ond single step modes
-boolean UVLedOn = false;
 int FilteredSignalLevel = 0;
 int OriginalPerforationThresholdLevel = PerforationThresholdLevel; // stores value for resetting PerforationThresholdLevel
 int OriginalPerforationThresholdAutoLevelRatio = PerforationThresholdAutoLevelRatio;
@@ -253,7 +254,9 @@ void setup() {
     //---------------------------
     pinMode(A1, OUTPUT); // Green LED
     pinMode(A2, OUTPUT); // beep
-    pinMode(11, OUTPUT); // UV Led
+    pinMode(11, OUTPUT); // UV LED removed (FX-551); keep pin as output so it does not float
+    // Enable the internal pull-up if no external pull-up is fitted on PHOTODETECT.
+    // pinMode(PHOTODETECT, INPUT_PULLUP);
 
     // neutral position
     digitalWrite(MotorA_Neutral, HIGH);
@@ -339,11 +342,9 @@ void loop() {
                 break;
             case CMD_SET_UV_LEVEL:
                 DebugPrint(">UVLevel", param);
+                // UV LED hardware removed (FX-551); accept the command so the UI I2C path still works.
                 if (param >= 1 && param <= 255) {
                     UVLedBrightness = param;
-                    if (UVLedOn) {
-                        analogWrite(11, UVLedBrightness); // If UV LED on, set it to requested level
-                    }
                 }
                 break;
             case CMD_SET_MIN_FRAME_STEPS:
@@ -410,10 +411,6 @@ void loop() {
                 DebugPrintStr(">Scan stop");
                 FrameDetected = false;
                 LastFrameSteps = 0;
-                if (UVLedOn) {
-                    analogWrite(11, 0); // Turn off UV LED
-                    UVLedOn = false;
-                }
                 scan_process_ongoing = false;
                 SetReelsAsNeutral(HIGH, HIGH, HIGH);
                 ScanState = Sts_Idle;
@@ -460,7 +457,7 @@ void loop() {
                         break;
                     case CMD_START_SCAN:
                         tone(A2, 2000, 50); // Beep to indicate start of scanning
-                        delay(100);     // Delay to avoind beep interfering with uv led PWB (both use same timer)
+                        delay(100);
                         SetReelsAsNeutral(HIGH, LOW, LOW);
                         DebugPrintStr(">Scan start");
                         digitalWrite(MotorB_Direction, HIGH);    // Set as clockwise, just in case
@@ -470,20 +467,13 @@ void loop() {
                             StartFrameTime = micros();
                             ScanSpeedDelay = OriginalScanSpeedDelay;
                         }
-                        analogWrite(11, UVLedBrightness); // Turn on UV LED
-                        UVLedOn = true;
                         FilmDetectedTime = millis() + MaxFilmStallTime;
                         NoFilmDetected = false;
                         EndScanNotificationSent = false; // Prevent sending multiple times
                         scan_process_ongoing = true;
-                        delay(50);     // Wait for PT to stabilize after switching UV led on
                         collect_timer = scan_collect_timer;
                         break;
                     case CMD_TERMINATE:  //Exit app
-                        if (UVLedOn) {
-                            analogWrite(11, 0); // Turn off UV LED
-                            UVLedOn = false;
-                        }
                         break;
                     case CMD_GET_NEXT_FRAME:  // Continue scan to next frame
                         ScanState = Sts_Scan;
@@ -521,8 +511,6 @@ void loop() {
                         delay(50);
                         break;
                     case CMD_MANUAL_UV_LED:
-                        analogWrite(11, UVLedBrightness); // Switch UV LED on
-                        UVLedOn = true;
                         ScanState = Sts_ManualUvLed;
                         break;
                     case CMD_FILM_FORWARD:
@@ -530,8 +518,6 @@ void loop() {
                         FilmDetectedTime = millis() + MaxFilmStallTime;
                         NoFilmDetected = false;
                         collect_timer = 500;
-                        analogWrite(11, UVLedBrightness); // Turn on UV LED
-                        UVLedOn = true;
                         ScanState = Sts_SlowForward;
                         digitalWrite(MotorB_Direction, HIGH);    // Set as clockwise, just in case
                         delay(50);
@@ -662,9 +648,7 @@ void loop() {
                 }
                 break;
             case Sts_ManualUvLed:
-                if (UI_Command == CMD_MANUAL_UV_LED) { //request to switch of uv led
-                    UVLedOn = false;
-                    analogWrite(11, 0);
+                if (UI_Command == CMD_MANUAL_UV_LED) { // request to leave manual sensor-monitor mode
                     ScanState = Sts_Idle;
                 }
                 else {
@@ -688,15 +672,11 @@ void loop() {
             case Sts_SlowForward:
                 if (UI_Command == CMD_FILM_FORWARD) { // Stop slow forward
                     delay(50);
-                    analogWrite(11, 0); // Turn off UV LED
-                    UVLedOn = false;
                     ScanState = Sts_Idle;
                     SetReelsAsNeutral(HIGH, HIGH, HIGH);
                 }
                 else {
                     if (!SlowForward()) {
-                        analogWrite(11, 0); // Turn off UV LED
-                        UVLedOn = false;
                         ScanState = Sts_Idle;
                         SetReelsAsNeutral(HIGH, HIGH, HIGH);
                     }
@@ -849,8 +829,8 @@ boolean film_detected(int pt_value)
 
     if (CurrentTime > time_to_renew_minmax || time_to_renew_minmax - CurrentTime > minmax_validity_time) {
       time_to_renew_minmax = CurrentTime + minmax_validity_time;
-      max_value = MinPT;
-      min_value = MaxPT;
+      max_value = pt_value;
+      min_value = pt_value;
     }
     max_value = max(max_value, pt_value);
     min_value = min(min_value, pt_value);
@@ -862,37 +842,22 @@ boolean film_detected(int pt_value)
         return(false);
 }
 
-// ------------- Centralized phototransistor level read ---------------
-// Threshold level algorithm: Linear Ramp Down Peak Detector with Fixed-Point Dynamic Thresholding
-// Tracks min/max optical signal boundaries using asymmetric linear decay (+6/-2) 
-// to continuously adapt the 8mm/Super 8 perforation detection threshold.
+// ------------- Centralized FX-551 digital sensor read ---------------
+// FX-551 already thresholds the optical signal. Map hole/film to the same 0-1023
+// scale used by analogRead so IsHoleDetected() and film_detected() keep working.
 int GetLevelPT() {
-    float ratio;
-    int user_margin, fixed_margin, average_pt;
+    bool hole = digitalRead(PHOTODETECT) == (FX551_HOLE_IS_LOW ? LOW : HIGH);
     unsigned long CurrentTime = millis();
 
-    PT_SignalLevelRead = analogRead(PHOTODETECT);
-    // Establish working values for Linear Ramp Down Peak Detector
-    MaxPT = max(PT_SignalLevelRead, MaxPT);
-    MinPT = min(PT_SignalLevelRead, MinPT);
-    MaxPT_Dynamic = max(PT_SignalLevelRead*10, MaxPT_Dynamic);
-    MinPT_Dynamic = min(PT_SignalLevelRead*10, MinPT_Dynamic);
-    if (MaxPT_Dynamic > (MinPT_Dynamic+2)) MaxPT_Dynamic-=2;
-    if (MinPT_Dynamic < (MaxPT_Dynamic-6)) MinPT_Dynamic+=6;
-    if (PT_Level_Auto && FrameStepsDone >= int((MinFrameSteps+FrameDeductSteps)*0.9)) {
-        ratio = (float)PerforationThresholdAutoLevelRatio/100;
-        fixed_margin = int((MaxPT_Dynamic-MinPT_Dynamic) * 0.10);
-        user_margin = int((MaxPT_Dynamic-MinPT_Dynamic) * 0.90 * ratio);
-        PerforationThresholdLevel = int((MinPT_Dynamic + fixed_margin + user_margin)/10);
-    }
+    PT_SignalLevelRead = hole ? 1023 : 0;
 
-    // If relevant diff between max/min dinamic it means we have film passing by
-    if (CurrentTime > FilmDetectedTime) 
+    // If relevant diff between max/min dynamic it means we have film passing by
+    if (CurrentTime > FilmDetectedTime)
         NoFilmDetected = true;
     else if (film_detected(PT_SignalLevelRead))
         FilmDetectedTime = millis() + MaxFilmStallTime;
 
-    return(PT_SignalLevelRead);
+    return PT_SignalLevelRead;
 }
 
 // ------------ Reports info (PT level, steps/frame, etc) to Serial Plotter 10 times/sec ----------
@@ -951,11 +916,7 @@ void SlowBackward(){
 boolean FilmInFilmgate() {
     int SignalLevel;
     boolean retvalue = false;
-    int mini=800, maxi=0;
-
-    analogWrite(11, UVLedBrightness); // Turn on UV LED
-    UVLedOn = true;
-    delay(200);  // Give time to FT to stabilize
+    int mini=1023, maxi=0;
 
     SetReelsAsNeutral(HIGH, LOW, HIGH);   // Lock reel B
 
@@ -971,10 +932,7 @@ boolean FilmInFilmgate() {
     digitalWrite(MotorB_Stepper, LOW);
     SetReelsAsNeutral(HIGH, HIGH, HIGH);   // Return Reel B to neutral
 
-    analogWrite(11, 0); // Turn off UV LED
-    UVLedOn = false;
-
-    if (abs(maxi-mini) > 0.33*(MaxPT-MinPT))   
+    if (abs(maxi-mini) > 50)
         retvalue = true;
 
     return(retvalue);
@@ -1108,8 +1066,7 @@ ScanResult scan(int UI_Command) {
             // Tell UI (Raspberry PI) a new frame is available for processing
             if (ScanState == Sts_SingleStep) {  // Do not send event to RPi for single step
                 tone(A2, 2000, 35);
-                delay(100);     // Delay to avoid beep interfering with uv led PWB (both use same timer)
-                analogWrite(11, UVLedBrightness); // Set UV LED to right brightness, as usign tone might have broken it (same timer used by both)
+                delay(100);
             }
             FrameDetected = false;
             retvalue = SCAN_FRAME_DETECTED;
