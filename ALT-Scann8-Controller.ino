@@ -916,24 +916,38 @@ void SlowBackward(){
 boolean FilmInFilmgate() {
     int SignalLevel;
     boolean retvalue = false;
-    int mini=1023, maxi=0;
+    int mini = 1023, maxi = 0;
+    int filmgate_steps = (MinFrameSteps * 2 > 300) ? (MinFrameSteps * 2) : 300;
 
-    SetReelsAsNeutral(HIGH, LOW, HIGH);   // Lock reel B
+    // Same engagement as slow forward: capstan + take-up (C disengaged lets the capstan slip)
+    SetReelsAsNeutral(HIGH, LOW, LOW);
+    digitalWrite(MotorB_Direction, HIGH);
 
-    // MinFrameSteps used here as a reference, just to skip two frames in worst case
-    // Anyhow this funcion is used only for protection in rewind/ff, no film expected to be in filmgate
-    for (int x = 0; x <= 300; x++) {
+    SignalLevel = GetLevelPT();
+    if (SignalLevel == 0) {
+        SetReelsAsNeutral(HIGH, HIGH, HIGH);
+        return true;   // Film already blocking the FX-551, no need to advance
+    }
+
+    // Step enough to pass ~2 frames. FX-551 is digital (0=film, 1023=hole); an empty gate reads
+    // all holes, while loaded film may sit on solid emulsion with no min/max swing (old analog check).
+    for (int x = 0; x < filmgate_steps; x++) {
         digitalWrite(MotorB_Stepper, LOW);
         digitalWrite(MotorB_Stepper, HIGH);
+        delayMicroseconds(100);
+        CollectOutgoingFilm();
         SignalLevel = GetLevelPT();
         if (SignalLevel > maxi) maxi = SignalLevel;
         if (SignalLevel < mini) mini = SignalLevel;
     }
     digitalWrite(MotorB_Stepper, LOW);
-    SetReelsAsNeutral(HIGH, HIGH, HIGH);   // Return Reel B to neutral
+    SetReelsAsNeutral(HIGH, HIGH, HIGH);
 
-    if (abs(maxi-mini) > 50)
-        retvalue = true;
+    if (abs(maxi - mini) > 50)
+        retvalue = true;          // Perforations crossed while advancing
+    else if (mini == 0 && maxi == 0)
+        retvalue = true;          // Film continuously blocking the sensor
+    // all 1023 => no film in gate (light through empty path)
 
     return(retvalue);
 }
