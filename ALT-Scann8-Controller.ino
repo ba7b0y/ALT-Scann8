@@ -972,29 +972,24 @@ void adjust_framesteps(int frame_steps) {
 }
 
 
-// ------------- is the film perforation in position to take picture? ---------------
-// Returns false if status should change to idle
+// ------------- FX-551: perforation in position to capture? ---------------
+// GetLevelPT() is binary: PT_BINARY_FILM (0) or PT_BINARY_HOLE (1023).
+// Require minimum capstan steps this frame, then treat as hole when PT >= PerforationThresholdLevel
+// (default 512 → only 1023 qualifies; manual thresholds 1..1023 still work via I2C).
 boolean IsHoleDetected() {
-    boolean hole_detected = false;
-    int PT_Level;
-  
-    PT_Level = GetLevelPT();
+    int PT_Level = GetLevelPT();
+    int steps_required = int(MinFrameSteps + FrameDeductSteps);
 
-    // ------------- Frame detection ----
-    // 14/Oct/2023: Until now, 'FrameStepsDone >= MinFrameSteps' was a precondition together with 'PT_Level >= PerforationThresholdLevel'
-    // To consider a frame is detected. After changing the condition to allow 20% less in the number of steps, I can see a better precision
-    // In the captured frames. So for the moment it stays like this. Also added a fuse to also give a frame as detected in case of reaching
-    // 150% of the required steps, even of the PT level does not match the required threshold. We'll see...
-    // 07/09/2026: Added a second condition to detect frame when PT level is lower than last PT level (failed to reach threshold), 
-    // to avoid missing frames in case of overexposed frames (PT level too low)
-    if (FrameStepsDone >= int(MinFrameSteps+FrameDeductSteps) && PT_Level >= PerforationThresholdLevel) {
-        LastFramePTLevel = PT_Level;
-        hole_detected = true;
-        GreenLedOn = true;
-        analogWrite(A1, 255); // Light green led
-    }
+    if (FrameStepsDone < steps_required)
+        return false;
 
-    return(hole_detected);
+    if (PT_Level < PerforationThresholdLevel)
+        return false;
+
+    LastFramePTLevel = PT_Level;
+    GreenLedOn = true;
+    analogWrite(A1, 255);
+    return true;
 }
 
 // 24/02/2025: Modify to do progressive acceleration deceleration when more than 20 steps or so
