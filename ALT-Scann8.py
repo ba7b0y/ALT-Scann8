@@ -3309,8 +3309,9 @@ def UpdatePlotterWindow(PTValue, ThresholdLevel, extra_shift = 0):
         logging.error("Plotter canvas does not exist, exiting...")
         return
 
-    if PTValue > MaxPT * 10:
-        logging.warning("PT level too high, ignoring it")
+    # FX-551 digital PT uses 0 / 1023 (10-bit scale). Old MaxPT*10 rule rejected 1023 when MaxPT=100.
+    if PTValue < 0 or PTValue > 1023:
+        logging.warning("PT level out of range, ignoring it")
         return
 
     MaxPT = max(MaxPT, PTValue)
