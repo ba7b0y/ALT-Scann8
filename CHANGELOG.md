@@ -3,6 +3,7 @@
 ## 2026-11-20
 
 - Updated ALT-Scann8.py: accept FX-551 plotter PT values 0–1023 instead of rejecting 1023 via MaxPT*10 check.
+- Updated ALT-Scann8-Controller.ino: perforation thresholds and CMD_SET_PT_LEVEL for FX-551 binary 0/1023 scale; removed obsolete analog dynamic PT logic.
 
 ## 2026-11-19
 

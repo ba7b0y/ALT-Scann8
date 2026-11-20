@@ -33,16 +33,9 @@ More info in README.md file
 const int PHOTODETECT = A3; // Analog pin 3 perf. Changed from A0 because sensor hardware changed from UV-LED/Photosensor to a digital FX-551 sensor.
 // FX-551 NPN, Light-ON: open collector conducts when light passes the hole.
 const bool FX551_HOLE_IS_LOW = true;
-int MaxPT = 0;
-int MinPT = 200;
-// These two vars are to keep max/min pt values for the recent past
-// Since keeping a sliding window will be too memory heavy (too manu samples) for Arduino, instead the max/min values
-// are decrease/increased each time a new sample is taken. Stored values are multiplied by 10, to have more resolution
-// (avoid decreasing/increasing too fast).
-// The idea is to see if we can make the PT level value automatically set by the software, so that it adapts to different 
-// part of the film (clear/dark around the holes) dynamically.
-unsigned int MaxPT_Dynamic = 0;
-unsigned int MinPT_Dynamic = 10000;
+// FX-551 digital levels (GetLevelPT): film = 0, hole = 1023. Compare with PerforationThresholdLevel via >=.
+#define PT_BINARY_HOLE 1023
+#define PT_BINARY_FILM 0
 
 
 enum {
@@ -150,12 +143,10 @@ unsigned long ScanSpeedDelay = BaseScanSpeedDelay;    // 500 - Delay in microsec
 unsigned long DecreaseScanSpeedDelayStep = 50;   // 100 - Increment in microseconds of delay to slow down progressively scanning speed, to improve detection (set to zero to disable)
 int RewindSpeed = 4000;                     // Initial delay in microseconds used to determine speed of rewind/FF movie
 int TargetRewindSpeedLoop = 200;            // Final delay  in microseconds for rewind/SS speed (Originally hardcoded)
-int PerforationMaxLevel = 550;              // Phototransistor reported value, max level
-int PerforationMinLevel = 50;               // Phototransistor reported value, min level (originalyl hardcoded)
-int PerforationThresholdLevelR8 = 180;      // Default value for R8
-int PerforationThresholdLevelS8 = 90;       // Default value for S8
-int PerforationThresholdLevel = PerforationThresholdLevelS8;    // Phototransistor value to decide if new frame is detected
-int PerforationThresholdAutoLevelRatio = 40;  // Percentage between dynamic max/min PT level - Can be changed from 20 to 60
+int PerforationThresholdLevelR8 = 512;      // Default hole threshold on 0..1023 scale (R8)
+int PerforationThresholdLevelS8 = 512;      // Default hole threshold on 0..1023 scale (S8)
+int PerforationThresholdLevel = PerforationThresholdLevelS8;    // Compared with GetLevelPT(); hole when level >= threshold
+int PerforationThresholdAutoLevelRatio = 40;  // UI/I2C (CMD_SET_FRAME_FINE_TUNE); unused for FX-551 binary threshold
 float CapstanDiameter = 14.3;         // Capstan diameter, to calculate actual number of steps per frame
 int MinFrameStepsR8;                  // R8_HEIGHT/((PI*CapstanDiameter)/(360/(NEMA_STEP_DEGREES/NEMA_MICROSTEPS_IN_STEP)));  // Default value for R8 (236 aprox)
 int MinFrameStepsS8;                  // S8_HEIGHT/((PI*CapstanDiameter)/(360/(NEMA_STEP_DEGREES/NEMA_MICROSTEPS_IN_STEP))); // Default value for S8 (286 aprox)
@@ -195,7 +186,7 @@ int MaxFilmStallTime = 6000;                // Maximum time film can be undetect
 byte BufferForRPi[9];   // 9 byte array to send data to Raspberry Pi over I2C bus
 
 int PT_SignalLevelRead;   // Raw signal level from phototransistor
-boolean PT_Level_Auto = true;   // Automatic calculation of PT level threshold
+boolean PT_Level_Auto = true;   // true: use format default threshold (512); false: use value from CMD_SET_PT_LEVEL
 
 boolean Frame_Steps_Auto = true;
 
@@ -329,10 +320,15 @@ void loop() {
                 break;
             case CMD_SET_PT_LEVEL:
                 DebugPrint(">PTLevel", param);
-                if (param >= 0 && param <= 900) {
-                    if (param == 0)
-                        PT_Level_Auto = true;     // zero means we go in automatic mode
-                    else {
+                if (param >= 0 && param <= PT_BINARY_HOLE) {
+                    if (param == 0) {
+                        PT_Level_Auto = true;     // zero means automatic mode (format default threshold)
+                        if (IsS8)
+                            PerforationThresholdLevel = PerforationThresholdLevelS8;
+                        else
+                            PerforationThresholdLevel = PerforationThresholdLevelR8;
+                        OriginalPerforationThresholdLevel = PerforationThresholdLevel;
+                    } else {
                         PT_Level_Auto = false;
                         PerforationThresholdLevel = param;
                         OriginalPerforationThresholdLevel = param;
@@ -380,9 +376,9 @@ void loop() {
                 if (param > 12) param = 12;
                 MaxFilmStallTime = param * 1000;
                 break;
-            case CMD_SET_FRAME_FINE_TUNE:       // Adjust PT threshold to % between min and max PT
+            case CMD_SET_FRAME_FINE_TUNE:       // Legacy UI ratio; stored for I2C/plotter, does not alter FX-551 threshold
                 DebugPrint(">FineT", param);
-                if (param >= 5 and param <= 95)   // Añllowed valued between 5 adn 95%
+                if (param >= 5 and param <= 95)   // Allowed values between 5 and 95%
                     PerforationThresholdAutoLevelRatio = param;
                 break;
             case CMD_SET_EXTRA_STEPS:
@@ -492,8 +488,7 @@ void loop() {
                         MinFrameSteps = MinFrameStepsR8;
                         DecreaseSpeedFrameSteps = MinFrameSteps - DecreaseSpeedFrameStepsBefore;
                         OriginalMinFrameSteps = MinFrameSteps;
-                        if (!PT_Level_Auto)
-                            PerforationThresholdLevel = PerforationThresholdLevelR8;
+                        PerforationThresholdLevel = PerforationThresholdLevelR8;
                         OriginalPerforationThresholdLevel = PerforationThresholdLevelR8;
                         break;
                     case CMD_SET_SUPER_8:  // Select S8 film
@@ -502,8 +497,7 @@ void loop() {
                         MinFrameSteps = MinFrameStepsS8;
                         DecreaseSpeedFrameSteps = MinFrameSteps - DecreaseSpeedFrameStepsBefore;
                         OriginalMinFrameSteps = MinFrameSteps;
-                        if (!PT_Level_Auto)
-                            PerforationThresholdLevel = PerforationThresholdLevelS8;
+                        PerforationThresholdLevel = PerforationThresholdLevelS8;
                         OriginalPerforationThresholdLevel = PerforationThresholdLevelS8;
                         break;
                     case CMD_SWITCH_REEL_LOCK_STATUS:
@@ -849,7 +843,7 @@ int GetLevelPT() {
     bool hole = digitalRead(PHOTODETECT) == (FX551_HOLE_IS_LOW ? LOW : HIGH);
     unsigned long CurrentTime = millis();
 
-    PT_SignalLevelRead = hole ? 1023 : 0;
+    PT_SignalLevelRead = hole ? PT_BINARY_HOLE : PT_BINARY_FILM;
 
     // If relevant diff between max/min dynamic it means we have film passing by
     if (CurrentTime > FilmDetectedTime)
@@ -870,7 +864,7 @@ void ReportPlotterInfo() {
         if (Previous_PT_Signal != PT_SignalLevelRead || PreviousFrameSteps != LastFrameSteps) {
             NextReport = millis() + 20;
             if (DebugState == PlotterInfo) {  // Plotter info to Arduino IDE
-                sprintf(out,"PT:%i, Th:%i, FSD:%i, PTALR:%i, MinD:%i, MaxD:%i", PT_SignalLevelRead, PerforationThresholdLevel, FrameStepsDone, PerforationThresholdAutoLevelRatio, MinPT_Dynamic/10, MaxPT_Dynamic/10);
+                sprintf(out,"PT:%i, Th:%i, FSD:%i, PTALR:%i, MinD:%i, MaxD:%i", PT_SignalLevelRead, PerforationThresholdLevel, FrameStepsDone, PerforationThresholdAutoLevelRatio, PT_BINARY_FILM, PT_BINARY_HOLE);
                 SerialPrintStr(out);
             }
             Previous_PT_Signal = PT_SignalLevelRead;
