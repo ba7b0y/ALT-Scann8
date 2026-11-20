@@ -238,3 +238,6 @@ fabric.properties
 
 # Local session state written by ALT-Scann8.py
 ALT-Scann8.json
+
+# Cursor IDE
+.cursor/
