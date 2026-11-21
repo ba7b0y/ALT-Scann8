@@ -2,6 +2,7 @@
 
 ## 2026-11-21
 
+- Updated ALT-Scann8.py: simulated scan plotter uses FX-551 digital square wave (0/1023) instead of analog Simulated_PT_Levels ramp.
 - Updated ALT-Scann8-Controller.ino: FX-551 end-of-reel via LastFilmBlockTime, EndOfReelCondition(), and film-before-hole frame detection; RSP_SCAN_ENDED only when AutoStopEnabled.
 - Updated ALT-Scann8-Controller.ino: FilmInFilmgate() uses PT_BINARY_FILM/HOLE; remove analog film_detected() variance logic.
 - Updated ALT-Scann8.py: honor RSP_SCAN_ENDED only when Auto-stop if No film is enabled.

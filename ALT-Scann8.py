@@ -546,25 +546,14 @@ ConfigData = {
     "AutoFineTuneEnabled": True
 }
 
-Simulated_PT_Levels = [(546, 373),(382, 373),(52, 373),(14, 373),(59, 373),(41, 373),(151, 373),(269, 371),
-                        (371, 370),(408, 370),(548, 370),(420, 370),(37, 370),(31, 370),(43, 370),(26, 370),
-                        (94, 380),(291, 378),(395, 377),(465, 377),(546, 377),(313, 377),(39, 377),(6, 377),
-                        (33, 377),(37, 377),(68, 375),(283, 373),(380, 372),(432, 372),(548, 372),(356, 372),
-                        (41, 372),(8, 372),(31, 372),(33, 372),(189, 370),(370, 368),(458, 368),(544, 368),
-                        (323, 368),(34, 368),(52, 368),(24, 368),(25, 368),(248, 384),(400, 383),(467, 383),
-                        (548, 383),(342, 383),(41, 383),(16, 383),(39, 383),(18, 383),(196, 368),(358, 367),
-                        (369, 367),(425, 367),(561, 367),(376, 367),(42, 367),(31, 367),(33, 367),(47, 367),
-                        (190, 376),(393, 375),(533, 375),(504, 375),(119, 375),(16, 375),(53, 375),(35, 375),
-                        (26, 375),(249, 363),(483, 408),(544, 408),(528, 408),(300, 408),(51, 408),(12, 408),
-                        (71, 408),(34, 408),(167, 369),(367, 368),(401, 368),(434, 368),(551, 368),(385, 368),
-                        (68, 368),(15, 368),(53, 368),(24, 368),(64, 373),(216, 371),(299, 370),(370, 369),
-                        (408, 369),(542, 369),(376, 369),(27, 369),(22, 369)]
-Simulated_PT_Levels_idx = 0
+# FX-551 digital plotter simulation (no I2C): low = Film (0), high = Perf. (1023).
+SIMULATED_DIGITAL_FILM_TICKS = 10   # samples per film (low) segment between perf pulses
+SIMULATED_DIGITAL_PERF_TICKS = 5    # samples per narrow perforation (high) pulse
+Simulated_Digital_Level = 0
+Simulated_Digital_Phase_ticks = 0
 Simulated_Frame_detected = False
 Simulated_Frame_displayed = False
-max_simulated_pt = 0
-min_simulated_pt = 1000
-simulated_pt_floor_level = 0
+simulated_pt_floor_level = 0  # legacy +/- key on plotter canvas; unused for digital FX-551
 
 # ********************************************************
 # ALT-Scann8 code
@@ -2785,47 +2774,40 @@ def capture(mode):
     ConfigData["CurrentFrame"] = str(CurrentFrame)
 
 def simulate_pt():
-    global Simulated_PT_Levels_idx, Simulated_Frame_detected, Simulated_Frame_displayed
-    global max_simulated_pt, min_simulated_pt, simulated_pt_floor_level
+    global Simulated_Digital_Level, Simulated_Digital_Phase_ticks
+    global Simulated_Frame_detected, Simulated_Frame_displayed
 
     if ScanOngoing:
-        # Retrieve the current item using the current index
-        pt_value = Simulated_PT_Levels[Simulated_PT_Levels_idx]
-        if pt_value[0] < max_simulated_pt and simulated_pt_floor_level > 0:
-            pt_value = (pt_value[0] + int((max_simulated_pt - pt_value[0]) * simulated_pt_floor_level//100), pt_value[1])
-        max_simulated_pt = max(max_simulated_pt, pt_value[0])
-        min_simulated_pt = min(min_simulated_pt, pt_value[0])
-        if max_simulated_pt - 5 > max_simulated_pt:
-            max_simulated_pt -=1
-        if min_simulated_pt + 5 < max_simulated_pt:
-            min_simulated_pt +=1
-        uv_level = pt_value[0]
-        if AutoPtLevelEnabled:
-            pt_level = min_simulated_pt + int((max_simulated_pt - min_simulated_pt) * 0.1)
-            pt_level = pt_level + int((max_simulated_pt - min_simulated_pt) * 0.9)*FrameFineTuneValue//100
-        else:
-            pt_level = PtLevelValue
+        uv_level = Simulated_Digital_Level
+        pt_level = PtLevelValue
         if AutoFineTuneEnabled:
-            pass # Not possible to simulate auto fine tune
+            pass  # Not possible to simulate auto fine tune
         if Simulated_Frame_detected and not Simulated_Frame_displayed:
-            # Call simulated scan
             capture_loop_simulated()
             Simulated_Frame_displayed = True
         if PlotterEnabled and PlotterScroll:
-            UpdatePlotterWindow(uv_level, pt_level, (10-ScanSpeedValue)//2)
+            UpdatePlotterWindow(uv_level, pt_level, (10 - ScanSpeedValue) // 2)
         if not Simulated_Frame_detected and uv_level > pt_level:
-            Simulated_Frame_detected = True # Display in next slot, to allow plotter to update correctly
-        elif Simulated_Frame_detected  and uv_level < pt_level:
+            Simulated_Frame_detected = True  # display next slot so plotter updates first
+        elif Simulated_Frame_detected and uv_level < pt_level:
             Simulated_Frame_detected = False
             Simulated_Frame_displayed = False
-        # Move to the next item, wrapping around to 0 when we reach the end
-        Simulated_PT_Levels_idx = (Simulated_PT_Levels_idx + 1) % len(Simulated_PT_Levels)
+
+        Simulated_Digital_Phase_ticks += 1
+        on_perf = Simulated_Digital_Level == PLOTTER_PT_FULL_SCALE
+        phase_limit = SIMULATED_DIGITAL_PERF_TICKS if on_perf else SIMULATED_DIGITAL_FILM_TICKS
+        if Simulated_Digital_Phase_ticks >= phase_limit:
+            Simulated_Digital_Phase_ticks = 0
+            Simulated_Digital_Level = 0 if on_perf else PLOTTER_PT_FULL_SCALE
+
         win.after(15, simulate_pt)
 
 
 def cmd_start_scan_simulated():
     global win
     global ScanOngoing
+    global Simulated_Digital_Level, Simulated_Digital_Phase_ticks
+    global Simulated_Frame_detected, Simulated_Frame_displayed
     global CurrentScanStartFrame, CurrentScanStartTime
     global simulated_captured_frame_list, simulated_images_in_list
     global ScanStopRequested
@@ -2858,6 +2840,10 @@ def cmd_start_scan_simulated():
         capture_info_str.set(f"{FileType} - {CaptureResolution}")
 
         ScanOngoing = True
+        Simulated_Digital_Level = 0
+        Simulated_Digital_Phase_ticks = 0
+        Simulated_Frame_detected = False
+        Simulated_Frame_displayed = False
         custom_spinboxes_kbd_lock(win)
         last_frame_time = time.time() + 3
         plotter_begin_scan_session()
