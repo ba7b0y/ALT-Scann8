@@ -2,6 +2,9 @@
 
 ## 2026-11-21
 
+- Updated ALT-Scann8-Controller.ino: FX-551 end-of-reel via LastFilmBlockTime, EndOfReelCondition(), and film-before-hole frame detection; RSP_SCAN_ENDED only when AutoStopEnabled.
+- Updated ALT-Scann8-Controller.ino: FilmInFilmgate() uses PT_BINARY_FILM/HOLE; remove analog film_detected() variance logic.
+- Updated ALT-Scann8.py: honor RSP_SCAN_ENDED only when Auto-stop if No film is enabled.
 - Updated ALT-Scann8-Controller.ino: set FX551_HOLE_IS_LOW to false so mirror-behind-film optics map perforation to PT 1023 and solid film to PT 0.
 - Updated ALT-Scann8.py: Plotter Area digital step-plot for FX-551 (0/1023), fixed Y scale, Perf./Film labels, hold-time timer for pulse width, continuous scroll only with pause/resume on click; removed sweep/cursor mode.
 - Updated ALT-Scann8.py: remove UV brightness UI and CMD_SET_UV_LEVEL; Plotter ON drives manual FX-551 monitor; Plotter Area click toggles scroll only during scan; stop plotter scroll/hold timer when scan ends.

@@ -3578,9 +3578,12 @@ def arduino_listen_loop():  # Waits for Arduino communicated events and dispatch
             scan_error_counter_value.set(f"{scan_error_counter} ({scan_error_counter*100/scan_error_total_frames_counter:.1f}%)")
         with open(scan_error_log_fullpath, 'a') as f:
             f.write(f"No Frame detected, {CurrentFrame}, {ArduinoParam1}, {ArduinoParam2}\n")
-    elif ArduinoTrigger == RSP_SCAN_ENDED:  # Scan arrived at the end of the reel
-        logging.warning("End of reel reached: Scan terminated")
-        ScanStopRequested = True
+    elif ArduinoTrigger == RSP_SCAN_ENDED:  # Scan arrived at the end of the reel (Arduino: Auto-stop / No film)
+        if auto_stop_enabled.get() and autostop_type.get() == 'No_film':
+            logging.warning("End of reel reached: Scan terminated")
+            ScanStopRequested = True
+        else:
+            logging.debug("Ignored RSP_SCAN_ENDED (Auto-stop if No film is off)")
     elif ArduinoTrigger == RSP_REPORT_AUTO_LEVELS:  # Get auto levels from Arduino, to be displayed in UI, if auto on
         if ExpertMode:
             if (AutoPtLevelEnabled):

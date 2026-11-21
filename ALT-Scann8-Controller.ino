@@ -178,8 +178,9 @@ boolean TractionSwitchActiveLast = false;  // Last value of traction micro-switc
 
 unsigned long StartFrameTime = 0;           // Time at which we get RPi command to get next frame (stats only)
 unsigned long StartPictureSaveTime = 0;     // Time at which we tell RPi to save current frame (stats only)
-unsigned long FilmDetectedTime = 0;         // Updated when film is present (relevant PT variation)
+unsigned long LastFilmBlockTime = 0;       // Last millis() PT_BINARY_FILM (0) blocked the FX-551
 bool NoFilmDetected = true;
+boolean SawFilmDuringFrameSearch = false;  // FX-551 film (0) seen while advancing for next hole
 bool EndScanNotificationSent = false; // Used to avoid sending multiple times the end of scan notification
 int MaxFilmStallTime = 6000;                // Maximum time film can be undetected to report end of reel
 
@@ -463,8 +464,9 @@ void loop() {
                             StartFrameTime = micros();
                             ScanSpeedDelay = OriginalScanSpeedDelay;
                         }
-                        FilmDetectedTime = millis() + MaxFilmStallTime;
+                        LastFilmBlockTime = millis();  // grace until MaxFilmStallTime without seeing film (0)
                         NoFilmDetected = false;
+                        SawFilmDuringFrameSearch = false;
                         EndScanNotificationSent = false; // Prevent sending multiple times
                         scan_process_ongoing = true;
                         collect_timer = scan_collect_timer;
@@ -509,7 +511,7 @@ void loop() {
                         break;
                     case CMD_FILM_FORWARD:
                         SetReelsAsNeutral(HIGH, LOW, LOW);
-                        FilmDetectedTime = millis() + MaxFilmStallTime;
+                        LastFilmBlockTime = millis();
                         NoFilmDetected = false;
                         collect_timer = 500;
                         ScanState = Sts_SlowForward;
@@ -812,46 +814,31 @@ void CollectOutgoingFilmNow(void) {
     }
 }
 
-// ------------- Detect when PT curve becomes flat ---------------
-boolean film_detected(int pt_value)
-{
-    static int max_value, min_value;
-    int instant_variance;
-    static unsigned long time_to_renew_minmax = 0;
-    unsigned long CurrentTime = millis();
-    int minmax_validity_time = 2000;  // Renew min max values every two seconds
-
-    if (CurrentTime > time_to_renew_minmax || time_to_renew_minmax - CurrentTime > minmax_validity_time) {
-      time_to_renew_minmax = CurrentTime + minmax_validity_time;
-      max_value = pt_value;
-      min_value = pt_value;
-    }
-    max_value = max(max_value, pt_value);
-    min_value = min(min_value, pt_value);
-
-    instant_variance = max_value - min_value;
-    if (instant_variance > 50)
-        return(true);
-    else
-        return(false);
-}
-
 // ------------- Centralized FX-551 digital sensor read ---------------
-// FX-551 already thresholds the optical signal. Map hole/film to the same 0-1023
-// scale used by analogRead so IsHoleDetected() and film_detected() keep working.
+// FX-551 digital input mapped to 0 (film) / 1023 (hole) for IsHoleDetected() and plotter.
 int GetLevelPT() {
     bool hole = digitalRead(PHOTODETECT) == (FX551_HOLE_IS_LOW ? LOW : HIGH);
     unsigned long CurrentTime = millis();
 
     PT_SignalLevelRead = hole ? PT_BINARY_HOLE : PT_BINARY_FILM;
 
-    // If relevant diff between max/min dynamic it means we have film passing by
-    if (CurrentTime > FilmDetectedTime)
+    // End-of-reel: no film blocking (0) for MaxFilmStallTime — empty gate stays at 1023.
+    // (Old analog logic used min/max swing and could keep refreshing stall while only holes were read.)
+    if (PT_SignalLevelRead == PT_BINARY_FILM)
+        LastFilmBlockTime = CurrentTime;
+    if (CurrentTime - LastFilmBlockTime > (unsigned long)MaxFilmStallTime)
         NoFilmDetected = true;
-    else if (film_detected(PT_SignalLevelRead))
-        FilmDetectedTime = millis() + MaxFilmStallTime;
 
     return PT_SignalLevelRead;
+}
+
+// Empty gate / end of reel: stall timer fired, or hole-only advance with no film (0) blocking sensor.
+boolean EndOfReelCondition() {
+    if (NoFilmDetected)
+        return true;
+    if (SawFilmDuringFrameSearch)
+        return false;
+    return (PT_SignalLevelRead >= PerforationThresholdLevel);
 }
 
 // ------------ Reports info (PT level, steps/frame, etc) to Serial Plotter 10 times/sec ----------
@@ -911,7 +898,7 @@ void SlowBackward(){
 boolean FilmInFilmgate() {
     int SignalLevel;
     boolean retvalue = false;
-    int mini = 1023, maxi = 0;
+    int mini = PT_BINARY_HOLE, maxi = PT_BINARY_FILM;
     int filmgate_steps = (MinFrameSteps * 2 > 300) ? (MinFrameSteps * 2) : 300;
 
     // Same engagement as slow forward: capstan + take-up (C disengaged lets the capstan slip)
@@ -919,13 +906,12 @@ boolean FilmInFilmgate() {
     digitalWrite(MotorB_Direction, HIGH);
 
     SignalLevel = GetLevelPT();
-    if (SignalLevel == 0) {
+    if (SignalLevel == PT_BINARY_FILM) {
         SetReelsAsNeutral(HIGH, HIGH, HIGH);
         return true;   // Film already blocking the FX-551, no need to advance
     }
 
-    // Step enough to pass ~2 frames. FX-551 is digital (0=film, 1023=hole); an empty gate reads
-    // all holes, while loaded film may sit on solid emulsion with no min/max swing (old analog check).
+    // Step ~2 frames: empty gate stays PT_BINARY_HOLE; loaded film yields film and/or perf levels.
     for (int x = 0; x < filmgate_steps; x++) {
         digitalWrite(MotorB_Stepper, LOW);
         digitalWrite(MotorB_Stepper, HIGH);
@@ -938,11 +924,11 @@ boolean FilmInFilmgate() {
     digitalWrite(MotorB_Stepper, LOW);
     SetReelsAsNeutral(HIGH, HIGH, HIGH);
 
-    if (abs(maxi - mini) > 50)
-        retvalue = true;          // Perforations crossed while advancing
-    else if (mini == 0 && maxi == 0)
-        retvalue = true;          // Film continuously blocking the sensor
-    // all 1023 => no film in gate (light through empty path)
+    if (mini == PT_BINARY_FILM && maxi == PT_BINARY_HOLE)
+        retvalue = true;   // Film and perforations seen while advancing
+    else if (mini == PT_BINARY_FILM && maxi == PT_BINARY_FILM)
+        retvalue = true;   // Solid film blocking the sensor for whole probe
+    // mini == maxi == PT_BINARY_HOLE => no film in gate
 
     return(retvalue);
 }
@@ -981,11 +967,19 @@ boolean IsHoleDetected() {
     int PT_Level = GetLevelPT();
     int steps_required = int(MinFrameSteps + FrameDeductSteps);
 
+    if (PT_Level == PT_BINARY_FILM)
+        SawFilmDuringFrameSearch = true;
+
     if (FrameStepsDone < steps_required)
         return false;
 
     if (PT_Level < PerforationThresholdLevel)
         return false;
+
+    if (!SawFilmDuringFrameSearch)
+        return false;
+
+    SawFilmDuringFrameSearch = false;
 
     LastFramePTLevel = PT_Level;
     GreenLedOn = true;
@@ -1006,10 +1000,10 @@ void capstan_advance(int steps) {
         if (steps > 20) {
             delay_factor = (x < middle) ? int(middle - x) : (steps - x);
             delayMicroseconds(50 + min(500, delay_factor*10));
-            GetLevelPT();   // No need to know PT level here, but used to detect film end in VFD mode
         }
         else if (steps >= 1)
-            delayMicroseconds(100);        
+            delayMicroseconds(100);
+        GetLevelPT();   // keep end-of-reel timer current on every capstan step
     }
     digitalWrite(MotorB_Stepper, LOW);
     if (VFD_mode_active)
@@ -1056,6 +1050,12 @@ ScanResult scan(int UI_Command) {
             FrameStepsToDo = 1;
             capstan_advance(FrameStepsToDo);
             FrameStepsDone+=FrameStepsToDo;
+            if (AutoStopEnabled && FrameStepsDone >= int(MinFrameSteps + FrameDeductSteps) && EndOfReelCondition()) {
+                SawFilmDuringFrameSearch = false;
+                FrameStepsDone = 0;
+                SendToRPi(RSP_SCAN_ENDED, 0, 0);
+                return (SCAN_TERMINATION_REQUESTED);
+            }
         }
 
         if (FrameDetected) {
@@ -1080,10 +1080,16 @@ ScanResult scan(int UI_Command) {
                 SerialPrintInt(LastFrameSteps);
         }
         else if (FrameStepsDone > 2*MinFrameSteps) {
+            if (AutoStopEnabled && EndOfReelCondition()) {
+                SawFilmDuringFrameSearch = false;
+                FrameStepsDone = 0;
+                SendToRPi(RSP_SCAN_ENDED, 0, 0);
+                return (SCAN_TERMINATION_REQUESTED);
+            }
             retvalue = SCAN_FRAME_DETECTION_ERROR;
-            // Tell UI (Raspberry PI) an error happened during scanning
             SendToRPi(RSP_SCAN_ERROR, FrameStepsDone, 2*MinFrameSteps);
             FrameStepsDone = 0;
+            SawFilmDuringFrameSearch = false;
         }
         return (retvalue);
     }
