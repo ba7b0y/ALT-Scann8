@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-21
+
+- Updated ALT-Scann8.py: Plotter Area digital step-plot for FX-551 (0/1023), fixed Y scale, Perf./Film labels, hold-time timer for pulse width, continuous scroll only with pause/resume on click; removed sweep/cursor mode.
+
 ## 2026-11-20
 
 - Updated ALT-Scann8.py: accept FX-551 plotter PT values 0–1023 instead of rejecting 1023 via MaxPT*10 check.

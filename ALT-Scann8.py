@@ -299,7 +299,7 @@ RSP_ADVANCE_FRAME_FRACTION = 90
 ExpertMode = True
 ExperimentalMode = True
 PlotterEnabled = True
-PlotterScroll = False
+PlotterScroll = True
 SimplifiedMode = False
 UIScrollbars = False
 DetectMisalignedFrames = True
@@ -377,9 +377,10 @@ plotter_width = 20
 plotter_height = 10
 PrevPTValue = 0
 PrevThresholdLevel = 0
-PlotterWindowPos = 0
 MaxPT = 100
 MinPT = 800
+PLOTTER_PT_FULL_SCALE = 1023
+plotter_hold_after = None
 Tolerance_AE = 8000
 Tolerance_AWB = 1
 manual_exposure_value = 55
@@ -2771,7 +2772,7 @@ def simulate_pt():
             # Call simulated scan
             capture_loop_simulated()
             Simulated_Frame_displayed = True
-        if PlotterEnabled:
+        if PlotterEnabled and PlotterScroll:
             UpdatePlotterWindow(uv_level, pt_level, (10-ScanSpeedValue)//2)
         if not Simulated_Frame_detected and uv_level > pt_level:
             Simulated_Frame_detected = True # Display in next slot, to allow plotter to update correctly
@@ -3302,74 +3303,122 @@ def onesec_periodic_checks():  # Update RPi temperature every 10 seconds
         onesec_after = win.after(1000, onesec_periodic_checks)
 
 
+def _plotter_value_to_y(pt_value, usable_height):
+    """Map PT ADC value to canvas Y (fixed 0..1023 digital scale)."""
+    clamped = max(0, min(PLOTTER_PT_FULL_SCALE, pt_value))
+    return 15 + usable_height - (clamped / PLOTTER_PT_FULL_SCALE * usable_height)
+
+
+def _plotter_binary_digital(PTValue, PrevValue):
+    return PTValue in (0, PLOTTER_PT_FULL_SCALE) and PrevValue in (0, PLOTTER_PT_FULL_SCALE)
+
+
+def _plotter_draw_digital_step(x0, x1, level_value, y_prev, y_new):
+    """Step plot: hold prior level horizontally, then vertical edge on transition."""
+    trace = 'plotter_trace'
+    if level_value == PLOTTER_PT_FULL_SCALE:
+        plotter_canvas.create_rectangle(
+            x0, y_prev, x1, 15 + plotter_height - 15,
+            outline='', fill='#dbeafe', tags=(trace,))
+    plotter_canvas.create_line(x0, y_prev, x1, y_prev, width=2, fill='#1d4ed8', tags=(trace,))
+    if y_prev != y_new:
+        plotter_canvas.create_line(x1, y_prev, x1, y_new, width=2, fill='#1d4ed8', tags=(trace,))
+
+
+def plotter_setup_chrome():
+    """Static labels and level guides for digital plotter (not scrolled with trace)."""
+    global plotter_width, plotter_height
+    if plotter_canvas is None:
+        return
+    plotter_canvas.delete('plotter_chrome')
+    usable_height = plotter_height - 15
+    y_high = _plotter_value_to_y(PLOTTER_PT_FULL_SCALE, usable_height)
+    y_low = _plotter_value_to_y(0, usable_height)
+    plotter_canvas.create_line(0, y_high, plotter_width, y_high, fill='#e5e7eb', width=1, tags=('plotter_chrome',))
+    plotter_canvas.create_line(0, y_low, plotter_width, y_low, fill='#e5e7eb', width=1, tags=('plotter_chrome',))
+    for text, y, anchor in (('Perf.', 2, 'nw'), ('Film', plotter_height - 2, 'sw')):
+        label = plotter_canvas.create_text(
+            6, y, text=text, anchor=anchor, font=f"Helvetica {max(9, FontSize - 2)}", tags=('plotter_chrome',))
+        bbox = plotter_canvas.bbox(label)
+        if bbox:
+            plotter_canvas.create_rectangle(bbox, fill='white', outline='white', tags=('plotter_chrome',))
+            plotter_canvas.tag_raise(label)
+
+
+def cancel_plotter_hold_timer():
+    global plotter_hold_after
+    if plotter_hold_after is not None and win is not None:
+        win.after_cancel(plotter_hold_after)
+        plotter_hold_after = None
+
+
+def start_plotter_hold_timer():
+    """Advance plotter timeline at fixed rate so pulse width reflects hold time (no extra I2C)."""
+    global plotter_hold_after
+    cancel_plotter_hold_timer()
+    if win is None or not PlotterEnabled or not PlotterScroll or plotter_canvas is None or FrameDetectMode != 'PFD':
+        return
+    plotter_hold_tick()
+
+
+def plotter_hold_tick():
+    global plotter_hold_after
+    if ExitingApp or not PlotterEnabled or not PlotterScroll or plotter_canvas is None or FrameDetectMode != 'PFD':
+        plotter_hold_after = None
+        return
+    if not SimulatedRun:
+        UpdatePlotterWindow(PrevPTValue, PrevThresholdLevel, 0)
+    plotter_hold_after = win.after(40, plotter_hold_tick)
+
+
 def UpdatePlotterWindow(PTValue, ThresholdLevel, extra_shift = 0):
-    global MaxPT, MinPT, PrevPTValue, PrevThresholdLevel, PlotterScroll, PlotterWindowPos
+    global PrevPTValue, PrevThresholdLevel
 
     if plotter_canvas == None:
         logging.error("Plotter canvas does not exist, exiting...")
         return
 
-    # FX-551 digital PT uses 0 / 1023 (10-bit scale). Old MaxPT*10 rule rejected 1023 when MaxPT=100.
-    if PTValue < 0 or PTValue > 1023:
+    if PTValue < 0 or PTValue > PLOTTER_PT_FULL_SCALE:
         logging.warning("PT level out of range, ignoring it")
         return
 
-    MaxPT = max(MaxPT, PTValue)
-    MinPT = min(MinPT, PTValue)
-    top_label = plotter_canvas.create_text(10, 5, text=str(MaxPT), anchor='nw', font=f"Helvetica {12}")
-    bottom_label = plotter_canvas.create_text(10, plotter_height - 15, text=str(MinPT), anchor='nw', font=f"Helvetica {12}")
-    
     if not PlotterScroll:
-        bg_top_label = plotter_canvas.create_rectangle(plotter_canvas.bbox(top_label),fill="white", outline="white")
-        plotter_canvas.tag_lower(bg_top_label,top_label)
-        bg_bottom_label = plotter_canvas.create_rectangle(plotter_canvas.bbox(bottom_label),fill="white", outline="white")
-        plotter_canvas.tag_lower(bg_bottom_label,bottom_label)
-
-    if PlotterScroll:
-        # Shift the graph to the left
-        for item in plotter_canvas.find_all():
-            plotter_canvas.move(item, -(5 + extra_shift), 0)
+        PrevPTValue = PTValue
+        PrevThresholdLevel = ThresholdLevel
+        return
 
     usable_height = plotter_height - 15
-    if PlotterScroll:
-        # Delete lines moving out of the canvas
-        for item in plotter_canvas.find_overlapping(-10, 0, 0, usable_height):
-            plotter_canvas.delete(item)
-    else:
-        # Delete lines we are about to overwrite
-        for item in plotter_canvas.find_overlapping(PlotterWindowPos+1, 0, PlotterWindowPos+6+extra_shift, plotter_height-1):
-            plotter_canvas.delete(item)
-    if PlotterScroll:
-        # Draw the new line segment for PT Level
-        plotter_canvas.create_line(plotter_width - (6 + extra_shift), 15 + usable_height - (PrevPTValue / (MaxPT / usable_height)),
-                                   plotter_width - 1, 15 + usable_height - (PTValue / (MaxPT / usable_height)), width=1,
-                                   fill="blue")
-    else:
-        plotter_canvas.create_line(PlotterWindowPos, 15 + usable_height - (PrevPTValue / (MaxPT / usable_height)),
-                                PlotterWindowPos + 5 + extra_shift, 15 + usable_height - (PTValue / (MaxPT / usable_height)), width=1,
-                                fill="blue")
-        plotter_canvas.create_line(PlotterWindowPos + 6 + extra_shift, 0,
-                                PlotterWindowPos + 6 + extra_shift, 15 + usable_height,
-                                fill="black")
+    y_prev = _plotter_value_to_y(PrevPTValue, usable_height)
+    y_new = _plotter_value_to_y(PTValue, usable_height)
 
-    # Draw the new line segment for threshold
-    if (ThresholdLevel > MaxPT):
-        logging.debug(f"ThresholdLevel value is wrong ({ThresholdLevel}), replacing by previous ({PrevThresholdLevel})")
-        # Swap by previous if bigger than MaxPT, sometimes I2C losses second parameter, no idea why
-        ThresholdLevel = PrevThresholdLevel
+    for item in plotter_canvas.find_withtag('plotter_trace'):
+        plotter_canvas.move(item, -(5 + extra_shift), 0)
 
-    if PlotterScroll:
-        plotter_canvas.create_line(plotter_width - (6 + extra_shift), 15 + usable_height - (PrevThresholdLevel / (MaxPT / usable_height)),
-                                   plotter_width - 1, 15 + usable_height - (ThresholdLevel / (MaxPT / usable_height)),
-                                   width=1, fill="red")
-    else:
-        plotter_canvas.create_line(PlotterWindowPos, 15 + usable_height - (PrevThresholdLevel / (MaxPT / usable_height)),
-                                PlotterWindowPos + 5 + extra_shift, 15 + usable_height - (ThresholdLevel / (MaxPT / usable_height)),
-                                width=1, fill="red")
+    for item in plotter_canvas.find_overlapping(-10, 0, 0, usable_height):
+        if 'plotter_trace' in plotter_canvas.gettags(item):
+            plotter_canvas.delete(item)
+
+    x0 = plotter_width - (6 + extra_shift)
+    x1 = plotter_width - 1
+
+    _plotter_draw_digital_step(x0, x1, PrevPTValue, y_prev, y_new)
+
+    show_threshold = not _plotter_binary_digital(PTValue, PrevPTValue)
+    if show_threshold:
+        if ThresholdLevel > PLOTTER_PT_FULL_SCALE:
+            logging.debug(
+                f"ThresholdLevel value is wrong ({ThresholdLevel}), replacing by previous ({PrevThresholdLevel})")
+            ThresholdLevel = PrevThresholdLevel
+        y_th_prev = _plotter_value_to_y(PrevThresholdLevel, usable_height)
+        y_th_new = _plotter_value_to_y(ThresholdLevel, usable_height)
+        plotter_canvas.create_line(x0, y_th_prev, x1, y_th_prev, width=1, fill='#fca5a5', tags=('plotter_trace',))
+        if y_th_prev != y_th_new:
+            plotter_canvas.create_line(x1, y_th_prev, x1, y_th_new, width=1, fill='#fca5a5', tags=('plotter_trace',))
+
+    plotter_canvas.tag_raise('plotter_chrome')
+
     PrevPTValue = PTValue
     PrevThresholdLevel = ThresholdLevel
-    if not PlotterScroll:
-        PlotterWindowPos = (PlotterWindowPos + 5 + extra_shift) % plotter_width
 
 
 def check_version(current_version, required_version):
@@ -3507,7 +3556,7 @@ def arduino_listen_loop():  # Waits for Arduino communicated events and dispatch
         FastForwardErrorOutstanding = True
         logging.warning("Received fast forward error from Arduino")
     elif ArduinoTrigger == RSP_REPORT_PLOTTER_INFO:  # Integrated plotter info
-        if PlotterEnabled and FrameDetectMode == 'PFD':
+        if PlotterEnabled and PlotterScroll and FrameDetectMode == 'PFD':
             UpdatePlotterWindow(ArduinoParam1, ArduinoParam2)
     elif ArduinoTrigger == RSP_FILM_FORWARD_ENDED:
         logging.warning("Received film forward end from Arduino")
@@ -5168,22 +5217,16 @@ def update_target_dir_wraplength(event):
 
 
 def cmd_plotter_canvas_click(event):
-    global PlotterEnabled, PlotterScroll, PlotterWindowPos
+    global PlotterScroll
     plotter_canvas.focus_set()
     if FrameDetectMode == 'PFD':    # Plotter window only functional in PFD mode
-        if PlotterEnabled:
-            if not PlotterScroll:
-                PlotterScroll = True
-                logging.debug("Enable Plotter Scroll")
-            else:
-                PlotterEnabled = False
-                PlotterWindowPos = 0
-                logging.debug("Disable Plotter")
+        PlotterScroll = not PlotterScroll
+        if PlotterScroll:
+            start_plotter_hold_timer()
+            logging.debug("Plotter scroll resumed")
         else:
-            PlotterEnabled = True
-            PlotterScroll = False
-            PlotterWindowPos = 0
-            logging.debug("Enable Plotter, without scroll")
+            cancel_plotter_hold_timer()
+            logging.debug("Plotter scroll paused")
 
 
 def cmd_plotter_canvas_change_floor(event):
@@ -5830,11 +5873,13 @@ def create_widgets():
         plotter_canvas = Canvas(integrated_plotter_frame, bg='white', width=plotter_width, height=plotter_height,
                                 name='plotter_canvas')
         plotter_canvas.pack(side=TOP, anchor=N)
-        as_tooltips.add(plotter_canvas, "Plotter canvas, click to disable/enable/scroll.")
+        as_tooltips.add(plotter_canvas, "Plotter canvas: click to pause or resume scrolling trace.")
         # Bind the mouse click event to the canvas widget
         plotter_canvas.bind("<Button-1>", cmd_plotter_canvas_click)
         plotter_canvas.bind("+", cmd_plotter_canvas_change_floor)
         plotter_canvas.bind("-", cmd_plotter_canvas_change_floor)
+        plotter_setup_chrome()
+        start_plotter_hold_timer()
     top_right_area_row += 1
 
 
@@ -6612,6 +6657,7 @@ def create_widgets():
         plotter_width = integrated_plotter_frame.winfo_width() - 10
         plotter_height = int(plotter_width / 2)
         plotter_canvas.config(width=plotter_width, height=plotter_height)
+        plotter_setup_chrome()
     # Adjust canvas size based on height of lateral frames
     win.update_idletasks()
     PreviewHeight = max(top_left_area_frame.winfo_height(), top_right_area_frame.winfo_height()) - 20  # Compensate pady
