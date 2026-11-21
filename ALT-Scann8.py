@@ -269,7 +269,6 @@ CMD_SET_PT_LEVEL = 50
 CMD_SET_MIN_FRAME_STEPS = 52
 CMD_SET_FRAME_FINE_TUNE = 54
 CMD_SET_EXTRA_STEPS = 56
-CMD_SET_UV_LEVEL = 58
 CMD_REWIND = 60
 CMD_FAST_FORWARD = 61
 CMD_INCREASE_WIND_SPEED = 62
@@ -299,7 +298,7 @@ RSP_ADVANCE_FRAME_FRACTION = 90
 ExpertMode = True
 ExperimentalMode = True
 PlotterEnabled = True
-PlotterScroll = True
+PlotterScroll = False
 SimplifiedMode = False
 UIScrollbars = False
 DetectMisalignedFrames = True
@@ -597,6 +596,7 @@ def exit_app(do_save):  # Exit Application
     win.update()
     # Flag app is exiting for all outstanding afters to expire
     ExitingApp = True
+    cancel_plotter_hold_timer()
     if onesec_after != 0:
         win.after_cancel(onesec_after)
     if arduino_after != 0:
@@ -655,15 +655,55 @@ def cmd_set_free_mode():
     except_widget_global_enable([free_btn], not FreeWheelActive)
 
 
+def plotter_set_scroll_enabled(enabled):
+    global PlotterScroll
+    PlotterScroll = enabled
+    if enabled:
+        start_plotter_hold_timer()
+    else:
+        cancel_plotter_hold_timer()
+
+
+def exit_manual_sensor_monitor():
+    """Leave Arduino manual sensor-monitor mode (Sts_ManualUvLed) and reset Plotter ON UI."""
+    global ManualUvLedOn
+
+    if not ManualUvLedOn:
+        return
+    ManualUvLedOn = False
+    manual_uv_btn.config(text='Plotter ON', bg=save_bg, fg=save_fg, relief=RAISED)
+    if not SimulatedRun:
+        send_arduino_command(CMD_MANUAL_UV_LED)
+    except_widget_global_enable([manual_uv_btn], True)
+
+
+def plotter_begin_scan_session():
+    """During scan, plotter trace is toggled from Plotter Area; manual monitor must be off."""
+    exit_manual_sensor_monitor()
+    plotter_set_scroll_enabled(True)
+
+
+def plotter_end_scan_session():
+    """Stop plotter scroll and hold timer when a film scan ends (manual Plotter ON unchanged)."""
+    if ManualUvLedOn:
+        return
+    plotter_set_scroll_enabled(False)
+
+
 def cmd_manual_uv():
     global ManualUvLedOn
+
+    if ScanOngoing:
+        return
 
     ManualUvLedOn = not ManualUvLedOn
 
     if ManualUvLedOn:
         manual_uv_btn.config(text='Plotter OFF', bg='red', fg='white', relief=SUNKEN)
+        plotter_set_scroll_enabled(True)
     else:
         manual_uv_btn.config(text='Plotter ON', bg=save_bg, fg=save_fg, relief=RAISED)
+        plotter_set_scroll_enabled(False)
 
     if not SimulatedRun:
         send_arduino_command(CMD_MANUAL_UV_LED)
@@ -2759,7 +2799,7 @@ def simulate_pt():
             max_simulated_pt -=1
         if min_simulated_pt + 5 < max_simulated_pt:
             min_simulated_pt +=1
-        uv_level = pt_value[0]*uv_brightness_value.get()//255
+        uv_level = pt_value[0]
         if AutoPtLevelEnabled:
             pt_level = min_simulated_pt + int((max_simulated_pt - min_simulated_pt) * 0.1)
             pt_level = pt_level + int((max_simulated_pt - min_simulated_pt) * 0.9)*FrameFineTuneValue//100
@@ -2767,7 +2807,6 @@ def simulate_pt():
             pt_level = PtLevelValue
         if AutoFineTuneEnabled:
             pass # Not possible to simulate auto fine tune
-        pt_level = pt_level * uv_brightness_value.get()//255
         if Simulated_Frame_detected and not Simulated_Frame_displayed:
             # Call simulated scan
             capture_loop_simulated()
@@ -2821,6 +2860,7 @@ def cmd_start_scan_simulated():
         ScanOngoing = True
         custom_spinboxes_kbd_lock(win)
         last_frame_time = time.time() + 3
+        plotter_begin_scan_session()
 
         # Enable/Disable related buttons
         except_widget_global_enable([start_btn], not ScanOngoing)
@@ -2837,6 +2877,9 @@ def cmd_start_scan_simulated():
         if not os.path.isdir(CurrentDir):
             tk.messagebox.showerror("Error!", "Folder " + CurrentDir + " does not  exist!")
             ScanOngoing = False
+            start_btn.config(text="START Scan", bg=save_bg, fg=save_fg, relief=RAISED)
+            plotter_end_scan_session()
+            except_widget_global_enable([start_btn], not ScanOngoing)
         else:
             refresh_qr_code()
             simulated_captured_frame_list = os.listdir(CurrentDir)
@@ -2857,6 +2900,7 @@ def stop_scan_simulated():
 
     ScanOngoing = False
     custom_spinboxes_kbd_lock(win)
+    plotter_end_scan_session()
 
     # Enable/Disable related buttons
     except_widget_global_enable([start_btn], not ScanOngoing)
@@ -3001,6 +3045,7 @@ def start_scan():
         ScanOngoing = True
         custom_spinboxes_kbd_lock(win)
         last_frame_time = time.time() + 3
+        plotter_begin_scan_session()
 
         # Set new frame indicator to false, in case this is the cause of the strange
         # behaviour after stopping/restarting the scan process
@@ -3041,6 +3086,7 @@ def stop_scan():
 
     ScanOngoing = False
     custom_spinboxes_kbd_lock(win)
+    plotter_end_scan_session()
 
     # Send command to Arduino to stop scan (as applicable, Arduino keeps its own status)
     if not SimulatedRun:
@@ -3994,10 +4040,6 @@ def load_session_data_post_init():
                     aux = int(ConfigData["PreviewModule"])
                     PreviewModuleValue = aux
                     preview_module_value.set(aux)
-                if 'UVBrightness' in ConfigData:
-                    aux = int(ConfigData["UVBrightness"])
-                    send_arduino_command(CMD_SET_UV_LEVEL, aux)
-                    uv_brightness_value.set(aux)
                 if 'VFD' in ConfigData:
                     if ConfigData['VFD']:
                         FrameDetectMode = 'VFD'
@@ -5011,18 +5053,8 @@ def cmd_preview_module_selection():
     ConfigData["PreviewModule"] = PreviewModuleValue
 
 
-def cmd_uv_brightness_selection():
-    aux = value_normalize(uv_brightness_value, 1, 255, 255)
-    ConfigData["UVBrightness"] = aux
-    send_arduino_command(CMD_SET_UV_LEVEL, aux)
-
-
 def preview_module_validation(new_value):
     return value_validation(new_value, preview_module_spinbox, 1, 50, 1)
-
-
-def uv_brightness_validation(new_value):
-    return value_validation(new_value, uv_brightness_spinbox, 1, 255, 255)
 
 
 def cmd_vfd_mode():
@@ -5217,16 +5249,12 @@ def update_target_dir_wraplength(event):
 
 
 def cmd_plotter_canvas_click(event):
-    global PlotterScroll
     plotter_canvas.focus_set()
-    if FrameDetectMode == 'PFD':    # Plotter window only functional in PFD mode
-        PlotterScroll = not PlotterScroll
-        if PlotterScroll:
-            start_plotter_hold_timer()
-            logging.debug("Plotter scroll resumed")
-        else:
-            cancel_plotter_hold_timer()
-            logging.debug("Plotter scroll paused")
+    if FrameDetectMode != 'PFD' or not ScanOngoing:
+        return
+    enabled = not PlotterScroll
+    plotter_set_scroll_enabled(enabled)
+    logging.debug("Plotter scroll %s", "resumed" if enabled else "paused")
 
 
 def cmd_plotter_canvas_change_floor(event):
@@ -5318,7 +5346,6 @@ def create_widgets():
     global options_btn
     global match_wait_margin_spinbox
     global qr_code_canvas, qr_code_frame
-    global uv_brightness_value, uv_brightness_spinbox
     global scan_error_counter_value, scan_error_counter_value_label, detect_misaligned_frames_btn, detect_misaligned_frames
     global capture_info_str
     global vfd_mode_value
@@ -5873,13 +5900,14 @@ def create_widgets():
         plotter_canvas = Canvas(integrated_plotter_frame, bg='white', width=plotter_width, height=plotter_height,
                                 name='plotter_canvas')
         plotter_canvas.pack(side=TOP, anchor=N)
-        as_tooltips.add(plotter_canvas, "Plotter canvas: click to pause or resume scrolling trace.")
+        as_tooltips.add(plotter_canvas,
+                         "While a film scan is running: click to pause or resume the scrolling sensor trace. "
+                         "When idle, use Plotter ON for manual sensor display.")
         # Bind the mouse click event to the canvas widget
         plotter_canvas.bind("<Button-1>", cmd_plotter_canvas_click)
         plotter_canvas.bind("+", cmd_plotter_canvas_change_floor)
         plotter_canvas.bind("-", cmd_plotter_canvas_change_floor)
         plotter_setup_chrome()
-        start_plotter_hold_timer()
     top_right_area_row += 1
 
 
@@ -6618,29 +6646,14 @@ def create_widgets():
         preview_module_spinbox.bind("<FocusOut>", lambda event: cmd_preview_module_selection())
         experimental_row += 1
 
-        # Spinbox to select UV led brightness
-        uv_brightness_label = tk.Label(experimental_miscellaneous_frame, text='UV brightness:',
-                                        font=("Arial", FontSize - 1), name='uv_brightness_label')
-        uv_brightness_label.widget_type = "experimental"
-        uv_brightness_label.grid(row=experimental_row, column=0, padx=x_pad, pady=y_pad)
-        uv_brightness_value = tk.IntVar(value=255)  # Default value, overriden by configuration
-        uv_brightness_spinbox = DynamicSpinbox(experimental_miscellaneous_frame, command=cmd_uv_brightness_selection,
-                                                width=3, textvariable=uv_brightness_value, from_=1, to=255,
-                                                font=("Arial", FontSize - 1), name='uv_brightness_spinbox')
-        uv_brightness_spinbox.widget_type = "experimental"
-        uv_brightness_spinbox.grid(row=experimental_row, column=1, padx=x_pad, pady=y_pad, sticky=W)
-        cmd_uv_brightness_validation_cmd = uv_brightness_spinbox.register(uv_brightness_validation)
-        as_tooltips.add(uv_brightness_spinbox, "Adjust UV led brightness (1-255)")
-        uv_brightness_spinbox.configure(validate="key", validatecommand=(cmd_uv_brightness_validation_cmd, '%P'))
-        uv_brightness_spinbox.bind("<FocusOut>", lambda event: cmd_uv_brightness_selection())
-        experimental_row += 1
-
-        # Manual UV Led switch
-        manual_uv_btn = Button(experimental_miscellaneous_frame, text="Plotter on", command=cmd_manual_uv,
+        # Manual sensor monitor / plotter (FX-551; CMD_MANUAL_UV_LED is legacy command id)
+        manual_uv_btn = Button(experimental_miscellaneous_frame, text="Plotter ON", command=cmd_manual_uv,
                           activebackground='#f0f0f0', relief=RAISED, font=("Arial", FontSize - 1), name='manual_uv_btn')
         manual_uv_btn.widget_type = "experimental"
         manual_uv_btn.grid(row=experimental_row, column=0, columnspan=2, padx=x_pad, pady=y_pad)
-        as_tooltips.add(manual_uv_btn, "Manually switch UV led (to allow tunning using plotter)")
+        as_tooltips.add(manual_uv_btn,
+                        "When no scan is running: start or stop manual FX-551 sensor readout and plotter trace "
+                        "(disabled during an active film scan; use Plotter Area then).")
         experimental_row += 1
 
         # VFD (Visual Frame Detection)

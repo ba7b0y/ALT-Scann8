@@ -3,6 +3,8 @@
 ## 2026-11-21
 
 - Updated ALT-Scann8.py: Plotter Area digital step-plot for FX-551 (0/1023), fixed Y scale, Perf./Film labels, hold-time timer for pulse width, continuous scroll only with pause/resume on click; removed sweep/cursor mode.
+- Updated ALT-Scann8.py: remove UV brightness UI and CMD_SET_UV_LEVEL; Plotter ON drives manual FX-551 monitor; Plotter Area click toggles scroll only during scan; stop plotter scroll/hold timer when scan ends.
+- Updated ALT-Scann8-Controller.ino: clarify manual sensor monitor (Sts_ManualUvLed); gate RSP_REPORT_PLOTTER_INFO to active scan or manual monitor after stop.
 
 ## 2026-11-20
 

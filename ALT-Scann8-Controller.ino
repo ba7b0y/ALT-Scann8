@@ -130,7 +130,7 @@ enum ScanState{
     Sts_SlowForward,
     Sts_SlowBackward,
     Sts_SingleStep,
-    Sts_ManualUvLed
+    Sts_ManualUvLed   // Manual FX-551 sensor monitor for integrated plotter (legacy name: ManualUvLed)
 }
 ScanState=Sts_Idle;
 
@@ -407,7 +407,7 @@ void loop() {
                 DebugPrintStr(">Scan stop");
                 FrameDetected = false;
                 LastFrameSteps = 0;
-                scan_process_ongoing = false;
+                scan_process_ongoing = false;   // gates ReportPlotterInfo -> RPi until next scan or Plotter ON
                 SetReelsAsNeutral(HIGH, HIGH, HIGH);
                 ScanState = Sts_Idle;
                 break;
@@ -504,7 +504,7 @@ void loop() {
                         ScanState = Sts_UnlockReels;
                         delay(50);
                         break;
-                    case CMD_MANUAL_UV_LED:
+                    case CMD_MANUAL_UV_LED:     // Toggle manual FX-551 read loop for plotter when UI is idle
                         ScanState = Sts_ManualUvLed;
                         break;
                     case CMD_FILM_FORWARD:
@@ -642,11 +642,11 @@ void loop() {
                 }
                 break;
             case Sts_ManualUvLed:
-                if (UI_Command == CMD_MANUAL_UV_LED) { // request to leave manual sensor-monitor mode
+                if (UI_Command == CMD_MANUAL_UV_LED) { // leave manual sensor-monitor mode (Plotter OFF)
                     ScanState = Sts_Idle;
                 }
                 else {
-                    GetLevelPT();   // No need to know PT level here, but used to update plotter data
+                    GetLevelPT();   // FX-551 level + IntegratedPlotter -> RSP_REPORT_PLOTTER_INFO via ReportPlotterInfo()
                 }
                 break;
             case Sts_Rewind:
@@ -869,7 +869,8 @@ void ReportPlotterInfo() {
             }
             Previous_PT_Signal = PT_SignalLevelRead;
             PreviousFrameSteps = LastFrameSteps;
-            if (IntegratedPlotter)  // Plotter info to ALT-Scann 8 Integrated plotter
+            // IntegratedPlotter follows UI capability; stream to RPi only during scan or manual sensor monitor
+            if (IntegratedPlotter && (scan_process_ongoing || ScanState == Sts_ManualUvLed))
                 SendToRPi(RSP_REPORT_PLOTTER_INFO, PT_SignalLevelRead, PerforationThresholdLevel);
         }
     }
