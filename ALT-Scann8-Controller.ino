@@ -31,8 +31,8 @@ More info in README.md file
 #include <stdlib.h>
 
 const int PHOTODETECT = A3; // Analog pin 3 perf. Changed from A0 because sensor hardware changed from UV-LED/Photosensor to a digital FX-551 sensor.
-// FX-551 NPN, Light-ON: open collector conducts when light passes the hole.
-const bool FX551_HOLE_IS_LOW = true;
+// FX-551 NPN behind film with mirror: reflected light at perforation yields active HIGH on PHOTODETECT.
+const bool FX551_HOLE_IS_LOW = false;
 // FX-551 digital levels (GetLevelPT): film = 0, hole = 1023. Compare with PerforationThresholdLevel via >=.
 #define PT_BINARY_HOLE 1023
 #define PT_BINARY_FILM 0
