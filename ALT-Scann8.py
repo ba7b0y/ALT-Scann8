@@ -197,9 +197,6 @@ NEMA_MICROSTEPS_IN_STEP = 16
 FrameStepsR8 = 0
 FrameStepsS8 = 0
 steps_to_next = 0
-# Phototransistor reported level when hole is detected
-PTLevelS8 = 80
-PTLevelR8 = 120
 # Tokens identify type of elements in queues
 # Token to be inserted in each queue on program closure, to allow threads to shut down cleanly
 active_threads = 0
@@ -323,22 +320,14 @@ AutoStopEnabled = False
 AutoExpEnabled = True
 AutoWbEnabled = False
 AutoFrameStepsEnabled = True
-AutoPtLevelEnabled = True
 HdrBracketAuto = False
 HdrMergeInPlace = False
 MatchWaitMarginValue = 50
 StepsPerFrame = 250
-PtLevelValue = 200
-FrameFineTuneValue = 20
-PreviousFrameFineTuneValue = 0
 FrameExtraStepsValue = 0
 ScanSpeedValue = 5
 StabilizationDelayValue = 100
 ExposureWbAdaptPause = False
-# Variables to handle auto fine tune
-AutoFineTuneEnabled = True
-offset_image = None # RollingAverage object to allow to automatically set the fine tune value
-auto_fine_tune_wait = 0 # To allow waiting a few frames to allow auto fine tune value to have an effect
 FrameVCenterEnabled = False
 FrameVCenterImage = None    # Used to temporarily save the imag eused to allow the user to vertically center the image
 FrameVCenterHoleShift = 0   # Offset of the hole center respect to the image center
@@ -363,10 +352,8 @@ id_AutoStopEnabled = 5
 id_AutoWbEnabled = 6
 id_AutoExpEnabled = 7
 id_ManualScanEnabled = 8
-id_AutoPtLevelEnabled = 9
 id_AutoFrameStepsEnabled = 10
 id_ExposureWbAdaptPause = 11
-id_AutoFineTuneEnabled = 12
 id_FrameVCenterEnabled = 13
 
 
@@ -379,6 +366,7 @@ PrevThresholdLevel = 0
 MaxPT = 100
 MinPT = 800
 PLOTTER_PT_FULL_SCALE = 1023
+FX551_BINARY_PERF_THRESHOLD = 512  # Arduino PerforationThresholdLevel; plotter / simulated scan only
 plotter_hold_after = None
 Tolerance_AE = 8000
 Tolerance_AWB = 1
@@ -529,12 +517,7 @@ ConfigData = {
     "MinFrameStepsS8": 290,
     "MinFrameStepsR8": 240,
     "MinFrameSteps": 290,
-    "FrameFineTune": 20,
     "FrameExtraSteps": 0,
-    "PTLevelS8": 80,
-    "PTLevelR8": 200,
-    "PTLevel": 80,
-    "AutoPtLevelEnabled": True,
     "AutoFrameStepsEnabled": True,
     "HdrMinExp": HdrMinExp,
     "HdrMaxExp": HdrMaxExp,
@@ -543,7 +526,6 @@ ConfigData = {
     "HdrBracketAuto": HdrBracketAuto,
     "HdrMergeInPlace": HdrMergeInPlace,
     "FramesToGo": FramesToGo,
-    "AutoFineTuneEnabled": True
 }
 
 # FX-551 digital plotter simulation (no I2C): low = Film (0), high = Perf. (1023).
@@ -914,8 +896,8 @@ def cmd_settings_popup_accept():
     global options_dlg
     global ExpertMode, ExperimentalMode, PlotterEnabled, SimplifiedMode, UIScrollbars, DetectMisalignedFrames, MisalignedFrameTolerance, FontSize, DisableToolTips
     global WidgetsEnabledWhileScanning, LoggingMode, LogLevel, ColorCodedButtons, TempInFahrenheit
-    global CaptureResolution, FileType, AutoExpEnabled, AutoWbEnabled, AutoFrameStepsEnabled, AutoPtLevelEnabled, AutoFineTuneEnabled
-    global FrameFineTuneValue, ScanSpeedValue, FrameVCenterImageShift
+    global CaptureResolution, FileType, AutoExpEnabled, AutoWbEnabled, AutoFrameStepsEnabled
+    global ScanSpeedValue, FrameVCenterImageShift
     global qr_code_frame
     global CapstanDiameter, capstan_diameter_float
     global ConfigData, BaseFolder, CurrentDir
@@ -936,9 +918,6 @@ def cmd_settings_popup_accept():
             AutoExpEnabled = True
             AutoWbEnabled = True
             AutoFrameStepsEnabled = True
-            AutoPtLevelEnabled = True
-            AutoFineTuneEnabled = True
-            FrameFineTuneValue = 20
             ScanSpeedValue = 5
         else:
             ExpertMode = ConfigData['ExpertMode'] = True
@@ -947,16 +926,12 @@ def cmd_settings_popup_accept():
             AutoExpEnabled = ConfigData['AutoExpEnabled']
             AutoWbEnabled = ConfigData['AutoWbEnabled']
             AutoFrameStepsEnabled = ConfigData['AutoFrameStepsEnabled']  # FrameStepsAuto
-            AutoPtLevelEnabled = ConfigData['AutoPtLevelEnabled']  # PTLevelAuto
-            FrameFineTuneValue = ConfigData["FrameFineTune"]
             ScanSpeedValue = ConfigData["ScanSpeed"]
-            AutoFineTuneEnabled = ConfigData["AutoFineTuneEnabled"]
         if not SimulatedRun and not CameraDisabled:
             camera.set_controls({"AeEnable": AutoExpEnabled})
             camera.set_controls({"AwbEnable": AutoWbEnabled})
-            send_arduino_command(CMD_SET_PT_LEVEL, 0)
+            send_arduino_command(CMD_SET_PT_LEVEL, 0)  # FX-551: format-default binary threshold on controller
             send_arduino_command(CMD_SET_MIN_FRAME_STEPS, 0)
-            send_arduino_command(CMD_SET_FRAME_FINE_TUNE, FrameFineTuneValue)
             send_arduino_command(CMD_SET_SCAN_SPEED, ScanSpeedValue)
             send_arduino_command(CMD_REPORT_PLOTTER_INFO, PlotterEnabled)
     if UIScrollbars != ui_scrollbars.get():
@@ -1027,8 +1002,8 @@ def cmd_settings_popup_accept():
         refresh_qr_code()
         widget_list_enable([id_RealTimeDisplay, id_RealTimeZoom, id_AutoStopEnabled])
         if ExpertMode:
-            widget_list_enable([id_AutoWbEnabled, id_AutoExpEnabled, id_AutoPtLevelEnabled, id_AutoFrameStepsEnabled,
-                                id_ExposureWbAdaptPause, id_AutoFineTuneEnabled, id_FrameVCenterEnabled])
+            widget_list_enable([id_AutoWbEnabled, id_AutoExpEnabled, id_AutoFrameStepsEnabled,
+                                id_ExposureWbAdaptPause, id_FrameVCenterEnabled])
         if ExperimentalMode:
             widget_list_enable([id_HdrCaptureActive, id_HdrBracketAuto, id_ManualScanEnabled])
 
@@ -1785,34 +1760,6 @@ def debug_display_image(window_name, img, factor=1):
             cv2.destroyWindow(window_name)
 
 
-def adjust_auto_fine_tune():
-    global FrameFineTuneValue, PreviousFrameFineTuneValue, auto_fine_tune_wait
-    offset_avg = offset_image.get_average()
-    if offset_avg == None:
-        return  # Too early as to rely on average (less than 50 samples)
-    else:
-        offset_avg = int(offset_avg)
-    if auto_fine_tune_wait > 0:
-        auto_fine_tune_wait -= 1
-        return
-    raw_height = CaptureResolution.split("x")[1].replace("*", "").strip()
-    if abs(offset_avg) < int(raw_height) * 0.005:
-        return  # Ignore if average offset is less than 0.5% of total height
-    direction = 1 if offset_avg > 0 else -1
-    step = min(10, int(abs(offset_avg)/10)) # big steps for big offsets
-    FrameFineTuneValue += int(direction * step)
-    if FrameFineTuneValue < 0:
-        FrameFineTuneValue = 0
-    elif FrameFineTuneValue > 100:
-        FrameFineTuneValue = 100
-    if PreviousFrameFineTuneValue != FrameFineTuneValue:
-        PreviousFrameFineTuneValue = FrameFineTuneValue
-        logging.debug(f"Average offset is {offset_avg}, adjusting fine tune value by {direction * step} to {FrameFineTuneValue}")
-        send_arduino_command(CMD_SET_FRAME_FINE_TUNE, FrameFineTuneValue)
-        frame_fine_tune_value.set(FrameFineTuneValue)
-    auto_fine_tune_wait = 5    # wait 5 frames to see the effect of this change
-
-
 def is_frame_centered(img, film_type ='S8', compensate=True, threshold=10, slice_width=10):
     # Make sure img is a Numpy array
     if not isinstance(img, np.ndarray):
@@ -1970,9 +1917,6 @@ def capture_save_thread(queue, event, id):
             request.release()   # Release request ASAP (delay frame alignment check)
             if DetectMisalignedFrames and can_check_dng_frames_for_misalignment and hdr_idx <= 1:
                 frame_centered, offset = is_frame_centered(captured_image, FilmType, threshold=MisalignedFrameTolerance)
-                offset_image.add_value(offset)
-                if AutoFineTuneEnabled:
-                    adjust_auto_fine_tune()
                 if not frame_centered:
                     scan_error_counter += 1
                     if scan_error_total_frames_counter > 0:
@@ -2008,9 +1952,6 @@ def capture_save_thread(queue, event, id):
                 logging.debug("Thread %i saved image: %s ms", id,
                               str(round((time.time() - curtime) * 1000, 1)))
             frame_centered, offset = is_frame_centered(captured_image, FilmType, threshold=MisalignedFrameTolerance)
-            offset_image.add_value(offset)
-            if AutoFineTuneEnabled:
-                adjust_auto_fine_tune()
             if DetectMisalignedFrames and hdr_idx <= 1 and not frame_centered:
                 scan_error_counter += 1
                 if scan_error_total_frames_counter > 0:
@@ -2332,54 +2273,46 @@ def display_left_markers():
 
 
 def cmd_set_s8():
-    global StepsPerFrame, PtLevelValue, FilmType, FrameVCenterImageShift
+    global StepsPerFrame, FilmType, FrameVCenterImageShift
 
     FilmType = "S8"
     ConfigData["FilmType"] = "S8"
     time.sleep(0.2)
 
-    PTLevel = PTLevelS8
     FrameVCenterImageShift = FrameVCenterImageShiftS8
     frame_vcenter_value.set(FrameVCenterImageShift)
     MinFrameSteps = MinFrameStepsS8
     if ALT_scann_init_done:
-        ConfigData["PTLevel"] = PTLevel
         ConfigData["MinFrameSteps"] = MinFrameSteps
     if ExpertMode:
-        pt_level_value.set(PTLevel)
-        PtLevelValue = PTLevel
         StepsPerFrame = MinFrameSteps
         steps_per_frame_value.set(MinFrameSteps)
     display_left_markers()
     if not SimulatedRun:
         send_arduino_command(CMD_SET_SUPER_8)
-        send_arduino_command(CMD_SET_PT_LEVEL, 0 if AutoPtLevelEnabled else PTLevel)
+        send_arduino_command(CMD_SET_PT_LEVEL, 0)
         send_arduino_command(CMD_SET_MIN_FRAME_STEPS, 0 if AutoFrameStepsEnabled else MinFrameSteps)
 
 
 def cmd_set_r8():
-    global StepsPerFrame, PtLevelValue, FilmType, FrameVCenterImageShift
+    global StepsPerFrame, FilmType, FrameVCenterImageShift
 
     FilmType = "R8"
     ConfigData["FilmType"] = "R8"
     time.sleep(0.2)
 
-    PTLevel = PTLevelR8
     FrameVCenterImageShift = FrameVCenterImageShiftR8
     frame_vcenter_value.set(FrameVCenterImageShift)
     MinFrameSteps = MinFrameStepsR8
     if ALT_scann_init_done:
-        ConfigData["PTLevel"] = PTLevel
         ConfigData["MinFrameSteps"] = MinFrameSteps
     if ExpertMode:
-        pt_level_value.set(PTLevel)
-        PtLevelValue = PTLevel
         StepsPerFrame = MinFrameSteps
         steps_per_frame_value.set(MinFrameSteps)
     display_left_markers()
     if not SimulatedRun:
         send_arduino_command(CMD_SET_REGULAR_8)
-        send_arduino_command(CMD_SET_PT_LEVEL, 0 if AutoPtLevelEnabled else PTLevel)
+        send_arduino_command(CMD_SET_PT_LEVEL, 0)
         send_arduino_command(CMD_SET_MIN_FRAME_STEPS, 0 if AutoFrameStepsEnabled else MinFrameSteps)
 
 
@@ -2779,17 +2712,14 @@ def simulate_pt():
 
     if ScanOngoing:
         uv_level = Simulated_Digital_Level
-        pt_level = PtLevelValue
-        if AutoFineTuneEnabled:
-            pass  # Not possible to simulate auto fine tune
         if Simulated_Frame_detected and not Simulated_Frame_displayed:
             capture_loop_simulated()
             Simulated_Frame_displayed = True
         if PlotterEnabled and PlotterScroll:
-            UpdatePlotterWindow(uv_level, pt_level, (10 - ScanSpeedValue) // 2)
-        if not Simulated_Frame_detected and uv_level > pt_level:
+            UpdatePlotterWindow(uv_level, FX551_BINARY_PERF_THRESHOLD, (10 - ScanSpeedValue) // 2)
+        if not Simulated_Frame_detected and uv_level == PLOTTER_PT_FULL_SCALE:
             Simulated_Frame_detected = True  # display next slot so plotter updates first
-        elif Simulated_Frame_detected and uv_level < pt_level:
+        elif Simulated_Frame_detected and uv_level == 0:
             Simulated_Frame_detected = False
             Simulated_Frame_displayed = False
 
@@ -3497,7 +3427,7 @@ def arduino_listen_loop():  # Waits for Arduino communicated events and dispatch
     global Controller_Id, Controller_full_version
     global ScanStopRequested
     global arduino_after
-    global PtLevelValue, StepsPerFrame
+    global StepsPerFrame
     global scan_error_counter, scan_error_total_frames_counter, scan_error_counter_value
     global steps_completed, steps_submitted
 
@@ -3570,14 +3500,10 @@ def arduino_listen_loop():  # Waits for Arduino communicated events and dispatch
             ScanStopRequested = True
         else:
             logging.debug("Ignored RSP_SCAN_ENDED (Auto-stop if No film is off)")
-    elif ArduinoTrigger == RSP_REPORT_AUTO_LEVELS:  # Get auto levels from Arduino, to be displayed in UI, if auto on
-        if ExpertMode:
-            if (AutoPtLevelEnabled):
-                PtLevelValue = ArduinoParam1
-                pt_level_value.set(ArduinoParam1)
-            if (AutoFrameStepsEnabled):
-                StepsPerFrame = ArduinoParam2
-                steps_per_frame_value.set(ArduinoParam2)
+    elif ArduinoTrigger == RSP_REPORT_AUTO_LEVELS:  # Arduino auto steps/frame (FX-551 PT level is binary, not shown in UI)
+        if ExpertMode and AutoFrameStepsEnabled:
+            StepsPerFrame = ArduinoParam2
+            steps_per_frame_value.set(ArduinoParam2)
     elif ArduinoTrigger == RSP_REWIND_ENDED:  # Rewind ended, we can re-enable buttons
         RewindEndOutstanding = True
         logging.debug("Received rewind end event from Arduino")
@@ -3670,16 +3596,11 @@ def widget_list_update(cmd, category_list):
                                                     [exposure_spinbox]]
         dependent_widget_dict[id_AutoWbEnabled] = [[awb_mode_label,AwbMode_dropdown,auto_exp_wb_wait_btn],
                                                    [wb_red_spinbox,wb_blue_spinbox]]
-        dependent_widget_dict[id_AutoPtLevelEnabled] = [[fine_tune_btn, frame_fine_tune_spinbox],
-                                                        [pt_level_spinbox]]
-        dependent_widget_dict[id_AutoFineTuneEnabled] = [[frame_vcenter_btn],
-                                                        [frame_fine_tune_spinbox]]
         dependent_widget_dict[id_AutoFrameStepsEnabled] = [[frame_extra_steps_label, frame_extra_steps_spinbox],
                                                            [steps_per_frame_spinbox]]
         dependent_widget_dict[id_ExposureWbAdaptPause] = [[match_wait_margin_spinbox],
                                                           []]
-        dependent_widget_dict[id_FrameVCenterEnabled] = [[frame_vcenter_spinbox],
-                                                          [fine_tune_btn]]
+        dependent_widget_dict[id_FrameVCenterEnabled] = [[frame_vcenter_spinbox], []]
     if ExperimentalMode:
         dependent_widget_dict[id_HdrCaptureActive] = [[hdr_viewx4_active_checkbox, hdr_min_exp_label,
                                                        hdr_min_exp_spinbox, hdr_max_exp_label, hdr_max_exp_spinbox,
@@ -3712,14 +3633,10 @@ def widget_list_update(cmd, category_list):
                 state = AutoExpEnabled
             elif category == id_ManualScanEnabled:
                 state = ManualScanEnabled
-            elif category == id_AutoPtLevelEnabled:
-                state = AutoPtLevelEnabled
             elif category == id_AutoFrameStepsEnabled:
                 state = AutoFrameStepsEnabled
             elif category == id_ExposureWbAdaptPause:
                 state = ExposureWbAdaptPause
-            elif category == id_AutoFineTuneEnabled:
-                state = AutoFineTuneEnabled
             elif category == id_FrameVCenterEnabled:
                 state = FrameVCenterEnabled
             items = dependent_widget_dict[category]
@@ -3912,7 +3829,6 @@ def load_session_data_post_init():
     global CurrentDir
     global CurrentFrame, FramesToGo
     global MinFrameStepsS8, MinFrameStepsR8
-    global PTLevelS8, PTLevelR8
     global HdrCaptureActive
     global HdrViewX4Active
     global max_inactivity_delay
@@ -3921,10 +3837,10 @@ def load_session_data_post_init():
     global PreviewModuleValue
     global NegativeImage
     global AutoExpEnabled, AutoWbEnabled
-    global AutoFrameStepsEnabled, AutoPtLevelEnabled
+    global AutoFrameStepsEnabled
     global HdrBracketAuto
     global MatchWaitMarginValue
-    global StepsPerFrame, PtLevelValue, FrameFineTuneValue, FrameExtraStepsValue, ScanSpeedValue
+    global StepsPerFrame, FrameExtraStepsValue, ScanSpeedValue
     global StabilizationDelayValue
     global HdrMinExp, HdrMaxExp, HdrBracketWidth, HdrBracketShift, HdrMergeInPlace
     global ExposureWbAdaptPause
@@ -4166,44 +4082,19 @@ def load_session_data_post_init():
                     MinFrameStepsS8 = ConfigData["MinFrameStepsS8"]
                 if 'MinFrameStepsR8' in ConfigData:
                     MinFrameStepsR8 = ConfigData["MinFrameStepsR8"]
-                if 'FrameFineTune' in ConfigData:
-                    FrameFineTuneValue = ConfigData["FrameFineTune"]
-                    frame_fine_tune_value.set(FrameFineTuneValue)
-                    send_arduino_command(CMD_SET_FRAME_FINE_TUNE, FrameFineTuneValue)
+                for _legacy_key in ('FrameFineTune', 'PTLevel', 'PTLevelS8', 'PTLevelR8', 'PTLevelAuto',
+                                    'AutoPtLevelEnabled', 'AutoFineTuneEnabled'):
+                    ConfigData.pop(_legacy_key, None)
                 if 'FrameExtraSteps' in ConfigData:
                     FrameExtraStepsValue = ConfigData["FrameExtraSteps"]
                     FrameExtraStepsValue = min(FrameExtraStepsValue, 20)
                     frame_extra_steps_value.set(FrameExtraStepsValue)
                     send_arduino_command(CMD_SET_EXTRA_STEPS, FrameExtraStepsValue)
-                if 'PTLevelAuto' in ConfigData:     # Delete legacy name, replace with new
-                    ConfigData['AutoPtLevelEnabled'] = ConfigData['PTLevelAuto']
-                    del ConfigData['PTLevelAuto']
-                if 'AutoPtLevelEnabled' in ConfigData:
-                    AutoPtLevelEnabled = ConfigData["AutoPtLevelEnabled"]
-                    auto_pt_level_enabled.set(AutoPtLevelEnabled)
-                    cmd_set_auto_pt_level()
-                    if AutoPtLevelEnabled:
-                        send_arduino_command(CMD_SET_PT_LEVEL, 0)
-                    else:
-                        send_arduino_command(CMD_SET_PT_LEVEL, PtLevelValue)
-                if 'PTLevel' in ConfigData:
-                    PTLevel = int(ConfigData["PTLevel"])
-                    pt_level_value.set(PTLevel)
-                    PtLevelValue = PTLevel
-                    if not AutoPtLevelEnabled:
-                        send_arduino_command(CMD_SET_PT_LEVEL, PTLevel)
-                if 'PTLevelS8' in ConfigData:
-                    PTLevelS8 = ConfigData["PTLevelS8"]
-                if 'PTLevelR8' in ConfigData:
-                    PTLevelR8 = ConfigData["PTLevelR8"]
+                send_arduino_command(CMD_SET_PT_LEVEL, 0)
                 if 'ScanSpeed' in ConfigData:
                     ScanSpeedValue = int(ConfigData["ScanSpeed"])
                     scan_speed_value.set(ScanSpeedValue)
                     send_arduino_command(CMD_SET_SCAN_SPEED, ScanSpeedValue)
-                if 'AutoFineTuneEnabled' in ConfigData:
-                    AutoFineTuneEnabled = ConfigData["AutoFineTuneEnabled"]
-                    auto_fine_tune_enabled.set(AutoFineTuneEnabled)
-                    cmd_set_auto_fine_tune()
                 if 'Brightness' in ConfigData:
                     aux = ConfigData["Brightness"]
                     brightness_value.set(aux)
@@ -4240,16 +4131,12 @@ def load_session_data_post_init():
                 AutoExpEnabled = True
                 AutoWbEnabled = True
                 AutoFrameStepsEnabled = True
-                AutoPtLevelEnabled = True
-                AutoFineTuneEnabled = True
-                FrameFineTuneValue = 20
                 ScanSpeedValue = 5
                 if not SimulatedRun and not CameraDisabled:
                     camera.set_controls({"AeEnable": AutoExpEnabled})
                     camera.set_controls({"AwbEnable": AutoWbEnabled})
                     send_arduino_command(CMD_SET_PT_LEVEL, 0)
                     send_arduino_command(CMD_SET_MIN_FRAME_STEPS, 0)
-                    send_arduino_command(CMD_SET_FRAME_FINE_TUNE, FrameFineTuneValue)
                     send_arduino_command(CMD_SET_SCAN_SPEED, ScanSpeedValue)
         else:   # If not loading previous session status, restore to default
             ConfigData["NegativeCaptureActive"] = NegativeImage
@@ -4288,10 +4175,7 @@ def reinit_controller():
     if not ExpertMode:
         return
 
-    if AutoPtLevelEnabled:
-        send_arduino_command(CMD_SET_PT_LEVEL, 0)
-    else:
-        send_arduino_command(CMD_SET_PT_LEVEL, PtLevelValue)
+    send_arduino_command(CMD_SET_PT_LEVEL, 0)
 
     if AutoFrameStepsEnabled:
         send_arduino_command(CMD_SET_MIN_FRAME_STEPS, 0)
@@ -4304,7 +4188,6 @@ def reinit_controller():
         else:
             send_arduino_command(CMD_SET_SUPER_8)
 
-    send_arduino_command(CMD_SET_FRAME_FINE_TUNE, FrameFineTuneValue)
     send_arduino_command(CMD_SET_EXTRA_STEPS, FrameExtraStepsValue)
     send_arduino_command(CMD_SET_SCAN_SPEED, ScanSpeedValue)
 
@@ -4409,14 +4292,9 @@ def init_multidependent_widgets():
         hdr_min_exp_spinbox.disabled_counter = 1
         hdr_max_exp_spinbox.disabled_counter = 1
 
-    frame_fine_tune_spinbox.disabled_counter = 0
-    if not AutoPtLevelEnabled:
-        frame_fine_tune_spinbox.disabled_counter += 1
-    if  AutoFineTuneEnabled:
-        frame_fine_tune_spinbox.disabled_counter += 1
     frame_vcenter_spinbox.disabled_counter = 1
-    
-    widget_list_refresh([id_HdrBracketAuto, id_AutoPtLevelEnabled, id_AutoFineTuneEnabled, id_FrameVCenterEnabled])
+
+    widget_list_refresh([id_HdrBracketAuto, id_FrameVCenterEnabled])
 
 def display_splash():
     global IsSplashDisplayed, draw_capture_canvas_image_id
@@ -4574,7 +4452,7 @@ def tscann8_init():
     global capture_save_queue, capture_save_event
     global MergeMertens, camera_resolutions
     global active_threads
-    global time_save_image, time_preview_display, time_awb, time_autoexp, offset_image
+    global time_save_image, time_preview_display, time_awb, time_autoexp
     global hw_panel, hw_panel_installed
 
     if SimulatedRun:
@@ -4609,7 +4487,6 @@ def tscann8_init():
     time_preview_display = RollingAverage(50)
     time_awb = RollingAverage(50)
     time_autoexp = RollingAverage(50)
-    offset_image = RollingAverage(5)
 
     create_main_window()
 
@@ -4846,46 +4723,6 @@ def steps_per_frame_validation(new_value):
     return value_validation(new_value, steps_per_frame_spinbox, 100, 600, 250)
 
 
-def cmd_set_auto_pt_level():
-    global AutoPtLevelEnabled
-    AutoPtLevelEnabled = auto_pt_level_enabled.get()
-    widget_list_enable([id_AutoPtLevelEnabled])
-    pt_level_btn.config(text="PT Level AUTO:" if AutoPtLevelEnabled else "PT Level:")
-    ConfigData["AutoPtLevelEnabled"] = AutoPtLevelEnabled
-    send_arduino_command(CMD_SET_PT_LEVEL, 0 if AutoPtLevelEnabled else PtLevelValue)
-
-
-def cmd_set_auto_fine_tune():
-    global AutoFineTuneEnabled
-    AutoFineTuneEnabled = auto_fine_tune_enabled.get()
-    widget_list_enable([id_AutoFineTuneEnabled])
-    fine_tune_btn.config(text="Fine Tune AUTO:" if AutoFineTuneEnabled else "Fine Tune:")
-    ConfigData["AutoFineTuneEnabled"] = AutoFineTuneEnabled
-
-
-def cmd_pt_level_selection():
-    global PtLevelValue
-    if AutoPtLevelEnabled:
-        return
-    PTLevel = value_normalize(pt_level_value, 20, 900, 500)
-    PtLevelValue = PTLevel
-    ConfigData["PTLevel"] = PTLevel
-    ConfigData["PTLevel" + ConfigData["FilmType"]] = PTLevel
-    send_arduino_command(CMD_SET_PT_LEVEL, PTLevel)
-
-
-def pt_level_validation(new_value):
-    return value_validation(new_value, pt_level_spinbox, 20, 900, 500)
-
-
-def cmd_frame_fine_tune_selection():
-    global FrameFineTuneValue
-    FrameFineTuneValue = value_normalize(frame_fine_tune_value, 5, 95, 25)
-    ConfigData["FrameFineTune"] = FrameFineTuneValue
-    ConfigData["FrameFineTune" + ConfigData["FilmType"]] = FrameFineTuneValue
-    send_arduino_command(CMD_SET_FRAME_FINE_TUNE, FrameFineTuneValue)
-
-
 def draw_outlined_text(draw, position, text, fill, outline_color, font):
     """Draws text with an outline."""
     x, y = position
@@ -5011,10 +4848,6 @@ def cmd_frame_vcenter_selection():
     draw_capture_canvas.image = photo_image
     # Move the image and markers
     #draw_capture_canvas.move("image_and_markers", 0, FrameVCenterImageShift)
-
-
-def fine_tune_validation(new_value):
-    return value_validation(new_value, frame_fine_tune_spinbox, 5, 95, 25)
 
 
 def vcenter_validation(new_value):
@@ -5288,9 +5121,8 @@ def create_widgets():
     global auto_stop_enabled_checkbox, auto_stop_enabled
     global focus_lf_btn, focus_up_btn, focus_dn_btn, focus_rt_btn, focus_plus_btn, focus_minus_btn
     global draw_capture_canvas, draw_capture_frame
-    global steps_per_frame_value, frame_fine_tune_value, auto_fine_tune_enabled
-    global pt_level_spinbox
-    global steps_per_frame_spinbox, frame_fine_tune_spinbox, pt_level_spinbox, pt_level_value, fine_tune_btn
+    global steps_per_frame_value
+    global steps_per_frame_spinbox
     global frame_vcenter_spinbox, frame_vcenter_value, frame_vcenter_enabled, frame_vcenter_btn
     global frame_extra_steps_spinbox, frame_extra_steps_value, frame_extra_steps_label
     global scan_speed_spinbox, scan_speed_value
@@ -5306,7 +5138,7 @@ def create_widgets():
     global hdr_capture_active_checkbox, hdr_capture_active, hdr_viewx4_active
     global hdr_viewx4_active_checkbox, hdr_min_exp_label, hdr_min_exp_spinbox, hdr_max_exp_label, hdr_max_exp_spinbox
     global hdr_max_exp_value, hdr_min_exp_value
-    global steps_per_frame_btn, auto_framesteps_enabled, pt_level_btn, auto_pt_level_enabled
+    global steps_per_frame_btn, auto_framesteps_enabled
     global auto_exposure_btn, auto_wb_red_btn, auto_wb_blue_btn, exposure_spinbox
     global hdr_bracket_width_spinbox, hdr_bracket_shift_spinbox, hdr_bracket_width_label, hdr_bracket_shift_label
     global hdr_bracket_width_value, hdr_bracket_shift_value
@@ -6259,57 +6091,6 @@ def create_widgets():
                                                  " diameter).")
         steps_per_frame_spinbox.bind("<FocusOut>", lambda event: cmd_steps_per_frame_selection())
 
-        frame_align_row += 1
-
-        # Spinbox to select PTLevel on Arduino
-        auto_pt_level_enabled = tk.BooleanVar(value=AutoPtLevelEnabled)
-        pt_level_btn = tk.Checkbutton(frame_alignment_frame, variable=auto_pt_level_enabled, onvalue=True,
-                                      offvalue=False, font=("Arial", FontSize - 1), command=cmd_set_auto_pt_level,
-                                      text="PT Level AUTO:", relief="raised", indicatoron=False, name='pt_level_btn')
-        pt_level_btn.widget_type = "control"
-        if ColorCodedButtons:
-            pt_level_btn.config(selectcolor="pale green")
-        pt_level_btn.grid(row=frame_align_row, column=0, columnspan=2, sticky="EW")
-        as_tooltips.add(pt_level_btn, "Toggle automatic photo-transistor level calculation.")
-
-        pt_level_value = tk.IntVar(value=PtLevelValue)  # To be overridden by config
-        pt_level_spinbox = DynamicSpinbox(frame_alignment_frame, command=cmd_pt_level_selection, width=4,
-                                          textvariable=pt_level_value, from_=20, to=900, font=("Arial", FontSize - 1),
-                                          name='pt_level_spinbox')
-        pt_level_spinbox.widget_type = "control"
-        pt_level_spinbox.grid(row=frame_align_row, column=2, padx=x_pad, pady=y_pad, sticky=W)
-        cmd_pt_level_validation_cmd = pt_level_spinbox.register(pt_level_validation)
-        pt_level_spinbox.configure(validate="key", validatecommand=(cmd_pt_level_validation_cmd, '%P'))
-        as_tooltips.add(pt_level_spinbox, "If automatic photo-transistor is disabled, enter the level to be reached "
-                                          "to determine detection of sprocket hole (20 to 900, depends on PT used and"
-                                          " size of hole).")
-        pt_level_spinbox.bind("<FocusOut>", lambda event: cmd_pt_level_selection())
-
-        frame_align_row += 1
-
-        # Spinbox to select Frame Fine Tune on Arduino
-        auto_fine_tune_enabled = tk.BooleanVar(value=AutoFineTuneEnabled)
-        fine_tune_btn = tk.Checkbutton(frame_alignment_frame, variable=auto_fine_tune_enabled, onvalue=True,
-                                      offvalue=False, font=("Arial", FontSize - 1), command=cmd_set_auto_fine_tune,
-                                      text="Fine Tune AUTO:", relief="raised", indicatoron=False, name='fine_tune_btn')
-        fine_tune_btn.widget_type = "control"
-        if ColorCodedButtons:
-            fine_tune_btn.config(selectcolor="pale green")
-        fine_tune_btn.grid(row=frame_align_row, column=0, columnspan=2, sticky="EW")
-        as_tooltips.add(fine_tune_btn, "Toggle automatic fine-tune frame position calculation.")
-
-        frame_fine_tune_value = tk.IntVar(value=FrameFineTuneValue)  # To be overridden by config
-        frame_fine_tune_spinbox = DynamicSpinbox(frame_alignment_frame, command=cmd_frame_fine_tune_selection, width=4,
-                                                 readonlybackground='pale green', textvariable=frame_fine_tune_value,
-                                                 from_=5, to=95, increment=5, font=("Arial", FontSize - 1),
-                                                 name='frame_fine_tune_spinbox')
-        frame_fine_tune_spinbox.widget_type = "control"
-        frame_fine_tune_spinbox.grid(row=frame_align_row, column=2, padx=x_pad, pady=y_pad, sticky=W)
-        cmd_fine_tune_validation_cmd = frame_fine_tune_spinbox.register(fine_tune_validation)
-        frame_fine_tune_spinbox.configure(validate="key", validatecommand=(cmd_fine_tune_validation_cmd, '%P'))
-        as_tooltips.add(frame_fine_tune_spinbox, "Fine tune frame detection: Shift frame detection threshold up of "
-                                                 "down (5 to 95% of PT amplitude).")
-        frame_fine_tune_spinbox.bind("<FocusOut>", lambda event: cmd_frame_fine_tune_selection())
         frame_align_row += 1
 
         # Spinbox to adjust frame center vertically, usign the focus view

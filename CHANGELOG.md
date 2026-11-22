@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-22
+
+- Updated ALT-Scann8.py: Frame align UI for FX-551 — removed PT Level and Fine Tune controls, callbacks, and auto-fine-tune from captured frames; always sync controller with CMD_SET_PT_LEVEL 0 (binary threshold).
+- Updated ALT-Scann8.py: strip legacy PTLevel/FrameFineTune config keys on load; simulated scan detects perforation at 0/1023; plotter uses FX551_BINARY_PERF_THRESHOLD (512).
+- Updated CHANGELOG.md: document Frame align GUI cleanup for digital sensor.
+
 ## 2026-11-21
 
 - Updated ALT-Scann8.py: simulated scan plotter uses FX-551 digital square wave (0/1023) instead of analog Simulated_PT_Levels ramp.
