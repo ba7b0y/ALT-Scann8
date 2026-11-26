@@ -6,6 +6,8 @@
 - Updated ALT-Scann8.py: +DPS version metadata (1.20.14+DPS), maintainer/credits, version highlight for Digital Perforation Sensor.
 - Updated ALT-Scann8-Controller.ino: +DPS version metadata (1.1.16+DPS), maintainer/credits, version highlight for FX-551 binary PT.
 - Updated CHANGELOG.md: document README and +DPS version metadata commit.
+- Updated ALT-Scann8.jpg: DPS branch splash artwork.
+- Added ALT-Scann8-DPS.png: README plotter/screenshot reference image.
 
 ## 2026-11-22
 
