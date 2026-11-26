@@ -16,13 +16,13 @@ More info in README.md file
 
 #define __author__      "Juan Remirez de Esparza"
 #define __copyright__   "Copyright 2022-25, Juan Remirez de Esparza"
-#define __credits__     "Juan Remirez de Esparza"
+#define __credits__     "Juan Remirez de Esparza, Joakim"
 #define __license__     "MIT"
-#define __version__     "1.1.16"
-#define  __date__       "2026-09-08"
-#define  __version_highlight__  "Frame guard for decrease speed was inverted: Too late for faster speed, too early for slow speed. In any case, after validation, frame guard is not really required, so hardcoded to 3."
-#define __maintainer__  "Juan Remirez de Esparza"
-#define __email__       "jremirez@hotmail.com"
+#define __version__     "1.1.16+DPS"
+#define  __date__       "2026-11-26"
+#define  __version_highlight__  "+DPS (Digital Perforation Sensor): FX-551 binary perforation on PHOTODETECT (PT 0/1023), binary IsHoleDetected/film gate; controller branch from upstream 1.1.16."
+#define __maintainer__  "Joakim"
+#define __email__       "joakim@batboy.net"
 #define __status__      "Development"
 
 #include <Wire.h>

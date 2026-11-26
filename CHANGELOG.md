@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-26
+
+- Updated README.md: document FX-551 DPS branch purpose, upstream 1.20.14 base, and branch-specific behavior.
+- Updated ALT-Scann8.py: +DPS version metadata (1.20.14+DPS), maintainer/credits, version highlight for Digital Perforation Sensor.
+- Updated ALT-Scann8-Controller.ino: +DPS version metadata (1.1.16+DPS), maintainer/credits, version highlight for FX-551 binary PT.
+- Updated CHANGELOG.md: document README and +DPS version metadata commit.
+
 ## 2026-11-22
 
 - Updated ALT-Scann8.py: Frame align UI for FX-551 — removed PT Level and Fine Tune controls, callbacks, and auto-fine-tune from captured frames; always sync controller with CMD_SET_PT_LEVEL 0 (binary threshold).
