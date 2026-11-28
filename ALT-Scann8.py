@@ -17,13 +17,13 @@ More info in README.md file
 
 __author__ = 'Juan Remirez de Esparza'
 __copyright__ = "Copyright 2022-25, Juan Remirez de Esparza"
-__credits__ = ["Juan Remirez de Esparza", "Joakim"]
+__credits__ = ["Juan Remirez de Esparza", "Joakim V"]
 __license__ = "MIT"
 __module__ = "ALT-Scann8"
 __version__ = "1.20.14+DPS"
 __date__ = "2026-11-26"
-__version_highlight__ = "+DPS (Digital Perforation Sensor): FX-551 binary PT (Film 0 / Perf. 1023), digital plotter, binary CMD_SET_PT_LEVEL; UI branch from upstream 1.20.14."
-__maintainer__ = "Joakim"
+__version_highlight__ = "+DPS (Digital Perforation Sensor): FX-551 binary PT, digital plotter; UI branch from upstream 1.20.14."
+__maintainer__ = "Joakim V"
 __email__ = "joakim@batboy.net"
 __status__ = "Development"
 
