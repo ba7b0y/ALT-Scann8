@@ -25,6 +25,11 @@ This repository is a **custom branch** of [ALT-Scann8](https://github.com/jareff
 
 Always use **this branch of both the UI and Controller** together—they are not compatible with original T-Scann 8 software or upstream ALT-Scann8 without the FX-551 adaptations.
 
+## HOWTO
+To use the DPS on your T-Scann 8, you need a completely new FilmGate:
+https://www.printables.com/model/1870315-t-scann8-filmgate-fiber-optic-sensor
+Updated 2026-11-28: Changed to a mirror as a reflector.
+
 ## Community and upstream
 
 - [Discord](https://discord.gg/r2UGkH7qg2)
