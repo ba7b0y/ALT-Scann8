@@ -2199,7 +2199,7 @@ def update_real_time_display():
             # rectangle, and switch_mode already reset the crop to full frame.
         # Restore the saved locale
         locale.setlocale(locale.LC_NUMERIC, saved_locale)
-        draw_capture_canvas.config(highlightthickness=0, highlightbackground=default_canvas_bg_color)
+        draw_capture_frame.config(highlightbackground=default_canvas_bg_color)
 
 
 def draw_outlined_text(draw, position, text, fill, outline_color, font):
@@ -2233,7 +2233,7 @@ def cmd_set_real_time_display():
         logging.debug("Real time display on main window disabled")
     widget_list_enable([id_RealTimeDisplay])
     if RealTimeDisplay:
-        draw_capture_canvas.config(highlightthickness=3, highlightbackground="red")
+        draw_capture_frame.config(highlightbackground="red")
         if not SimulatedRun and not CameraDisabled:
             camera.switch_mode(vfd_config)
             time.sleep(0.1)
@@ -2244,6 +2244,7 @@ def cmd_set_real_time_display():
     # Do not allow scan to start while PiCam2 preview is active
     widget_enable(start_btn, not RealTimeDisplay)
     if not RealTimeDisplay:
+        draw_capture_frame.config(highlightbackground=default_canvas_bg_color)
         # This reset logic is still correct and necessary
         focus_peaking_checkbox.deselect()
         cmd_toggle_focus_peaking()
@@ -5242,7 +5243,9 @@ def create_widgets():
     top_left_area_frame = Frame(top_area_frame, name='top_left_area_frame')
     top_left_area_frame.pack(side=LEFT, anchor=N, padx=(5, 5))
     # Create a LabelFrame to act as a border of preview canvas
-    draw_capture_frame = tk.LabelFrame(top_area_frame, bd=2, relief=tk.GROOVE, name='draw_capture_frame')
+    draw_capture_frame = tk.LabelFrame(top_area_frame, bd=2, relief=tk.GROOVE, name='draw_capture_frame',
+                                       highlightthickness=3)
+    draw_capture_frame.config(highlightbackground=draw_capture_frame.cget("bg"))
     draw_capture_frame.pack(side=LEFT, anchor=N, padx=(0, 0), pady=(2, 0))  # Pady+=2 to compensate
 
     # Create canvas to display sprocket holes and reference line to align frame (VCenter)
@@ -5255,8 +5258,8 @@ def create_widgets():
                                  highlightthickness=0, name='draw_capture_canvas', borderwidth=0)
     draw_capture_canvas.pack(padx=0, ipadx=0, pady=0, ipady=0, side=LEFT, fill=Y, expand=True)
 
-    # Store the default border color
-    default_canvas_bg_color = draw_capture_canvas.cget("highlightbackground")
+    # Store the default border color (Focus View highlight on draw_capture_frame)
+    default_canvas_bg_color = draw_capture_frame.cget("highlightbackground")
 
     # Create a frame to contain the top right area (buttons) ***************
     top_right_area_frame = Frame(top_area_frame, name='top_right_area_frame')
@@ -5303,18 +5306,24 @@ def create_widgets():
     snapshot_btn.grid_forget()
 
     # Rewind movie (via upper path, outside of film gate)
-    rewind_btn = Button(top_left_area_frame, text="◀◀", font=("Arial", FontSize + 3), height=2, command=cmd_rewind_movie,
-                        activebackground='#f0f0f0', relief=RAISED, name='rewind_btn')
+    rewind_btn = Button(top_left_area_frame, text="◀◀", font=("Arial", FontSize + 3), height=2, width=3,
+                        command=cmd_rewind_movie, activebackground='#f0f0f0', relief=RAISED, name='rewind_btn')
     rewind_btn.widget_type = "general"
     rewind_btn.grid(row=bottom_area_row, column=bottom_area_column, padx=x_pad, pady=y_pad, sticky='NSEW')
     as_tooltips.add(rewind_btn, "Rewind film. Make sure film is routed via upper rolls.")
     # Fast Forward movie (via upper path, outside of film gate)
-    fast_forward_btn = Button(top_left_area_frame, text="▶▶", font=("Arial", FontSize + 3), height=2,
+    fast_forward_btn = Button(top_left_area_frame, text="▶▶", font=("Arial", FontSize + 3), height=2, width=3,
                              command=cmd_fast_forward_movie, activebackground='#f0f0f0', relief=RAISED,
                              name='fast_forward_btn')
     fast_forward_btn.widget_type = "general"
     fast_forward_btn.grid(row=bottom_area_row, column=bottom_area_column + 1, padx=x_pad, pady=y_pad, sticky='NSEW')
     as_tooltips.add(fast_forward_btn, "Fast-forward film. Make sure film is routed via upper rolls.")
+    top_left_area_frame.update_idletasks()
+    ffwd_rwd_col_minsize = max(rewind_btn.winfo_reqwidth(), fast_forward_btn.winfo_reqwidth())
+    ffwd_rwd_row_minsize = max(rewind_btn.winfo_reqheight(), fast_forward_btn.winfo_reqheight())
+    top_left_area_frame.grid_columnconfigure(bottom_area_column, minsize=ffwd_rwd_col_minsize)
+    top_left_area_frame.grid_columnconfigure(bottom_area_column + 1, minsize=ffwd_rwd_col_minsize)
+    top_left_area_frame.grid_rowconfigure(bottom_area_row, minsize=ffwd_rwd_row_minsize)
     bottom_area_row += 1
 
     # Real time view to allow focus

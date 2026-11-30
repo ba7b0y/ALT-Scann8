@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-30
+
+- Updated ALT-Scann8.py: lock FFWD/RWD button size (`width=3`, grid column/row minsize) so stop/play icon toggles do not shift adjacent UI.
+- Updated ALT-Scann8.py: Focus View red outline on `draw_capture_frame` (fixed `highlightthickness=3`) around sprocket markers and preview canvas; toggle only `highlightbackground` in `cmd_set_real_time_display()` / `update_real_time_display()`.
+- Updated CHANGELOG.md: document Tkinter layout fixes for FFWD/RWD and Focus View frame.
+
 ## 2026-11-26
 
 - Updated README.md: document FX-551 DPS branch purpose, upstream 1.20.14 base, and branch-specific behavior.
